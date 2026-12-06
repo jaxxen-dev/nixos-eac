@@ -11,7 +11,7 @@ workflow=.github/workflows/check.yml
 names=()
 runs=()
 eval "$(nix run --inputs-from ./tests nixpkgs#yq -- -r \
-  '.jobs.check.steps[] | select(.run) | "names+=(\(.name | @sh)); runs+=(\(.run | @sh))"' \
+  '.jobs[].steps[] | select(.run) | "names+=(\(.name | @sh)); runs+=(\(.run | @sh))"' \
   "$workflow")"
 
 if git rev-parse --verify --quiet "$ref" >/dev/null \
@@ -34,6 +34,10 @@ duration() {
 }
 
 results=()
+width=0
+for name in "${names[@]}"; do
+  [ "${#name}" -gt "$width" ] && width=${#name}
+done
 failed=0
 for i in "${!runs[@]}"; do
   echo
@@ -45,7 +49,7 @@ for i in "${!runs[@]}"; do
     mark=✗
     failed=$((failed + 1))
   fi
-  results+=("$(printf '%s %-28s %s' "$mark" "${names[i]}" "$(duration $((SECONDS - start)))")")
+  results+=("$(printf '%s %-*s  %s' "$mark" "$width" "${names[i]}" "$(duration $((SECONDS - start)))")")
 done
 
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo none)

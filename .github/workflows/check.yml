@@ -9,6 +9,26 @@ on:
   workflow_dispatch:
 jobs:
   check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 (Jan 2026)
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22 (Mar 2026)
+      - uses: DeterminateSystems/magic-nix-cache-action@565684385bcd71bad329742eefe8d12f2e765b39 # v13 (Jul 2025)
+        continue-on-error: true
+      - name: lint (statix + deadnix + shellcheck)
+        run: |
+          nix run --inputs-from ./tests nixpkgs#statix -- check .
+          nix run --inputs-from ./tests nixpkgs#deadnix -- --fail .
+          nix run --inputs-from ./tests nixpkgs#shellcheck -- ci.sh
+      - name: flake check
+        run: |
+          nix flake check
+          nix flake check ./tests --no-build
+      - name: policy
+        run: nix build ./tests#checks.x86_64-linux.policy --no-link -L
+  vm:
     if: false
     runs-on: ubuntu-latest
     permissions:
@@ -16,12 +36,6 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 (Jan 2026)
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22 (Mar 2026)
-      - name: lint (statix + deadnix)
-        run: |
-          nix run --inputs-from ./tests nixpkgs#statix -- check .
-          nix run --inputs-from ./tests nixpkgs#deadnix -- --fail .
-      - name: policy
-        run: nix build ./tests#checks.x86_64-linux.policy --no-link -L
       - name: eac kernel vm test
         run: nix build ./tests#checks.x86_64-linux.eac-kernel --no-link -L
       - name: secure boot vm test

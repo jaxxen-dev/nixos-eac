@@ -178,10 +178,12 @@ A mismatched NVIDIA version fails the build.
 
 ## Testing
 
-`./ci.sh` runs the checks in `.github/workflows/check.yml`, which GitHub doesn't run, and ends
-with a summary to paste into pull requests:
+`./ci.sh` runs every check in `.github/workflows/check.yml` and ends with a summary to paste into
+pull requests. GitHub runs the `check` job on pushes and pull requests, but the `vm` job is
+disabled there:
 
-- lint: statix and deadnix
+- lint: statix, deadnix and shellcheck
+- flake check: both flakes evaluate, including the VM tests, without building them
 - policy: a compliant host evaluates, and each kind of violation fails with its message
 - eac kernel vm test: boots the EAC system in QEMU and checks the command line, lockdown,
   signed modules, the LSMs, kexec, the TPM, the IOMMU and the boot warning
