@@ -64,11 +64,35 @@ let
       };
       security.lsm = lib.mkForce lsm;
       programs.nix-ld.enable = true;
-      # EAC's installer puts easyanticheat_eos and its units here
-      systemd.tmpfiles.rules = [
-        "d /usr/local/bin 0755 root root -"
-        "d /usr/lib/systemd/system/sockets.target.d 0755 root root -"
-      ];
+      systemd = {
+        # EAC's installer puts easyanticheat_eos and its units here
+        tmpfiles.rules = [
+          "d /usr/local/bin 0755 root root -"
+          "d /usr/lib/systemd/system/sockets.target.d 0755 root root -"
+        ];
+        services.eac-boot-check = {
+          description = "Check that CachyOS's signed systemd-boot started this boot";
+          wantedBy = [ "multi-user.target" ];
+          before = [ "display-manager.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            StandardOutput = "journal+console";
+            TimeoutStartSec = 60;
+          };
+          script = ''
+            loader=$(tail -c +5 /sys/firmware/efi/efivars/LoaderImageIdentifier-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\0')
+            if [ "''${loader,,}" = '\efi\cachyos-eac\systemd-bootx64.efi' ]; then
+              exit 0
+            fi
+            echo
+            echo "WARNING: this EAC boot was started by ''${loader:-an unknown bootloader}, not CachyOS's signed"
+            echo "systemd-boot, so EAC will refuse it. Reboot into your normal system and run: sudo eac-boot"
+            echo
+            sleep 15
+          '';
+        };
+      };
 
       assertions = [
         {

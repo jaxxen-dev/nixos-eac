@@ -93,6 +93,8 @@ EAC boot.
 - nix-ld, and the directories EAC's installer writes its service to
 - booted through `\EFI\cachyos-eac\systemd-bootx64.efi` from a one-shot loader entry that
   `eac-boot` writes and a service removes after boot
+- when started by any other bootloader, for example by picking `NixOS (EAC)` in lanzaboote's
+  menu, a warning stays on the console for 15 seconds before the display manager starts
 
 Everything else is your configuration.
 
