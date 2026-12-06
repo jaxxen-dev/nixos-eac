@@ -18,113 +18,12 @@ let
 
   cachyos = import ./cachyos.nix { inherit lib pkgs; };
 
-  lsm = [
-    "landlock"
-    "lockdown"
-    "yama"
-    "integrity"
-    "bpf"
-  ];
-  kernelParams = {
-    lockdown = "integrity";
-    "iommu.passthrough" = "0";
-    intel_iommu = "on";
-    "module.sig_enforce" = "1";
-    "sysctl.kernel.kexec_load_disabled" = "1";
+  eacSystem = extendModules {
+    modules = [
+      "${modulesPath}/system/activation/no-clone.nix"
+      ./eac-system.nix
+    ];
   };
-  forbiddenKernelParams = [
-    "iommu=pt"
-    "iommu=off"
-    "amd_iommu=pt"
-    "amd_iommu=off"
-  ];
-
-  eacModule =
-    { config, ... }:
-    let
-      required = kernelParams // {
-        lsm = lib.concatStringsSep "," lsm;
-      };
-      contradicts =
-        param:
-        let
-          kv = builtins.match "([^=]+)=(.*)" param;
-        in
-        lib.elem param forbiddenKernelParams
-        || (kv != null && required ? ${lib.head kv} && required.${lib.head kv} != lib.last kv);
-      contradicting = lib.filter contradicts config.boot.kernelParams;
-      unsigned = lib.filter (p: p != cachyos.nvidiaModules) config.boot.extraModulePackages;
-      inherit (config.hardware) nvidia;
-    in
-    {
-      system.nixos.tags = [ "eac" ];
-      boot = {
-        kernelPackages = lib.mkForce cachyos.linuxPackages;
-        kernelParams = lib.mapAttrsToList (k: v: "${k}=${v}") kernelParams;
-      };
-      security.lsm = lib.mkForce lsm;
-      programs.nix-ld.enable = true;
-      systemd = {
-        # EAC's installer puts easyanticheat_eos and its units here
-        tmpfiles.rules = [
-          "d /usr/local/bin 0755 root root -"
-          "d /usr/lib/systemd/system/sockets.target.d 0755 root root -"
-        ];
-        services.eac-boot-check = {
-          description = "Check that CachyOS's signed systemd-boot started this boot";
-          wantedBy = [ "multi-user.target" ];
-          before = [ "display-manager.service" ];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
-            StandardOutput = "journal+console";
-            TimeoutStartSec = 60;
-          };
-          script = ''
-            loader=$(tail -c +5 /sys/firmware/efi/efivars/LoaderImageIdentifier-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\0')
-            if [ "''${loader,,}" = '\efi\cachyos-eac\systemd-bootx64.efi' ]; then
-              exit 0
-            fi
-            echo
-            echo "WARNING: this EAC boot was started by ''${loader:-an unknown bootloader}, not CachyOS's signed"
-            echo "systemd-boot, so EAC will refuse it. Reboot into your normal system and run: sudo eac-boot"
-            echo
-            sleep 15
-          '';
-        };
-      };
-
-      assertions = [
-        {
-          assertion = contradicting == [ ];
-          message = "nixos-eac: these kernel parameters contradict EAC's requirements: ${toString contradicting}";
-        }
-        {
-          assertion = nvidia.enabled -> nvidia.open == true;
-          message = "nixos-eac: CachyOS only signs NVIDIA's open kernel modules, set hardware.nvidia.open = true.";
-        }
-        {
-          assertion = nvidia.enabled -> nvidia.package.version == cachyos.nvidiaVersion;
-          message = ''
-            nixos-eac: hardware.nvidia.package is ${nvidia.package.version}, but CachyOS's signed modules need ${cachyos.nvidiaVersion}.
-            Set it to config.boot.kernelPackages.nvidiaPackages.latest, which is that driver in the EAC boot.
-          '';
-        }
-      ];
-      warnings = lib.optional (unsigned != [ ]) ''
-        nixos-eac: these kernel modules aren't signed by CachyOS and won't load in the EAC boot: ${
-          lib.concatMapStringsSep ", " lib.getName unsigned
-        }
-      '';
-    };
-
-  eacSystem =
-    (extendModules {
-      modules = [
-        "${modulesPath}/system/activation/no-clone.nix"
-        eacModule
-      ];
-    }).config.system.build.toplevel;
 
   common = ''
     die() {
@@ -240,7 +139,7 @@ let
       if enrolled "$ca"; then
         echo "The CachyOS EAC CA is already in db."
       else
-        if grep -qi micro-star /sys/class/dmi/id/board_vendor; then
+        if grep -qis micro-star /sys/class/dmi/id/board_vendor; then
           echo "MSI board: Secure Boot's Image Execution Policy has to be 'Deny Execute' for every device"
           echo "type, or the firmware starts boot files without verifying them and EAC refuses the boot."
         fi
@@ -322,7 +221,7 @@ let
     text = ''
       ${common}
 
-      system=${eacSystem}
+      system=${eacSystem.config.system.build.toplevel}
       entry=nixos-eac.conf
 
       num=$(bootnum)
@@ -352,9 +251,8 @@ let
       undo() {
         efibootmgr --quiet --delete-bootnext || true
         bootctl set-oneshot "" || true
-        bootctl set-timeout-oneshot "" || true
       }
-      if ! { bootctl set-oneshot "$entry" && bootctl set-timeout-oneshot 0 && efibootmgr --quiet --bootnext "$num"; }; then
+      if ! { bootctl set-oneshot "$entry" && efibootmgr --quiet --bootnext "$num"; }; then
         undo
         die "could not select the EAC entry for the next boot"
       fi
@@ -406,6 +304,8 @@ in
       eac-status
     ]
     ++ lib.optional (!config.isSpecialisation) eac-boot;
+
+    system.build = lib.mkIf (!config.isSpecialisation) { inherit eacSystem; };
 
     systemd.services = {
       eac-boot-cleanup = {

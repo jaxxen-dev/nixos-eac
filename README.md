@@ -76,9 +76,9 @@ The build fails unless:
 - the EAC boot's kernel command line doesn't contradict EAC's (`lockdown`, `lsm`,
   `iommu.passthrough`, `intel_iommu`, `module.sig_enforce`, `kexec_load_disabled`,
   `iommu=pt|off`, `amd_iommu=pt|off`)
-- with NVIDIA, `hardware.nvidia.open = true` and `hardware.nvidia.package` is
-  `config.boot.kernelPackages.nvidiaPackages.latest`, which in the EAC system is the driver
-  matching CachyOS's signed modules
+- with NVIDIA, `hardware.nvidia.open = true` and `hardware.nvidia.package` is left at its default
+  or set to `config.boot.kernelPackages.nvidiaPackages.stable`, `production` or `latest`, which
+  in the EAC system are all the driver matching CachyOS's signed modules
 
 Out-of-tree kernel modules other than NVIDIA's produce a warning, since they can't load in the
 EAC boot.
@@ -114,6 +114,23 @@ A mismatched NVIDIA version fails the build.
 
 ---
 
+## Testing
+
+`./ci.sh` runs the checks in `.github/workflows/check.yml`, which GitHub doesn't run, and ends
+with a summary to paste into pull requests:
+
+- lint: statix and deadnix
+- policy: a compliant host evaluates, and each kind of violation fails with its message
+- eac kernel vm test: boots the EAC system in QEMU and checks the command line, lockdown,
+  signed modules, the LSMs, kexec, the TPM, the IOMMU and the boot warning
+- secure boot vm test: in QEMU with Secure Boot and a TPM, lanzaboote generates and enrolls its
+  keys, `eac.autoEnrollKeys` adds the CachyOS EAC CA, `eac-boot` reboots through CachyOS's
+  signed systemd-boot, and `eac-status` passes
+
+The VM tests need KVM. `tests/` is its own flake, so nixos-eac itself has no inputs.
+
+---
+
 ## Known issues
 
 - `eac-status` fails `IOMMU is bypassed by` for the PCIe dummy function an AMD APU shows in
@@ -122,6 +139,9 @@ A mismatched NVIDIA version fails the build.
   (`Xid 109 ... CTX SWITCH TIMEOUT` in the kernel log). DirectX 12 mode works.
 - With impermanence, EAC's service is wiped from `/usr` on every boot and reinstalled on the
   next game launch.
+- The EAC system's `boot.kernelPackages` only has the kernel and NVIDIA's driver. A host
+  configuration that uses anything else from it, such as `config.boot.kernelPackages.v4l2loopback`,
+  doesn't evaluate.
 
 ---
 

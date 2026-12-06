@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Jaxxen
+
+name: pr notice
+on:
+  pull_request_target:
+    types: [opened, reopened]
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: append the ci.sh notice
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- nixos-eac: ci.sh notice -->'
+          body=$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')
+          if grep -qF "$marker" <<<"$body"; then
+            exit 0
+          fi
+          notice=$(printf '%s\n' "$marker" \
+            '> [!IMPORTANT]' \
+            "> GitHub doesn't run this repository's checks. Run \`./ci.sh\` on a machine with KVM and paste" \
+            '> the summary it prints at the end into this pull request.')
+          gh api -X PATCH "repos/$REPO/pulls/$PR" -f body="$(printf '%s\n\n%s\n' "$body" "$notice")"

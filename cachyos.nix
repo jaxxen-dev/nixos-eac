@@ -151,8 +151,12 @@ let
     inherit kernel;
     inherit (pkgs) stdenv;
     inherit (kernel) kernelOlder kernelAtLeast;
-    # hardware.nvidia.package is expected to be nvidiaPackages.latest; here that has to match the signed modules
-    nvidiaPackages.latest = nvidia;
+    # The only NVIDIA driver this kernel can use is the one matching the signed modules
+    nvidiaPackages = {
+      stable = nvidia;
+      production = nvidia;
+      latest = nvidia;
+    };
   });
 
   eacStatus = pkgs.fetchurl {

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Jaxxen
+
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  check:
+    if: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 (Jan 2026)
+      - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22 (Mar 2026)
+      - name: lint (statix + deadnix)
+        run: |
+          nix run --inputs-from ./tests nixpkgs#statix -- check .
+          nix run --inputs-from ./tests nixpkgs#deadnix -- --fail .
+      - name: policy
+        run: nix build ./tests#checks.x86_64-linux.policy --no-link -L
+      - name: eac kernel vm test
+        run: nix build ./tests#checks.x86_64-linux.eac-kernel --no-link -L
+      - name: secure boot vm test
+        run: nix build ./tests#checks.x86_64-linux.secure-boot --no-link -L
