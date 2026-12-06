@@ -115,7 +115,9 @@ A mismatched NVIDIA version fails the build.
 ## Known issues
 
 - `eac-status` fails `IOMMU is bypassed by` for the PCIe dummy function an AMD APU shows in
-  place of a disabled iGPU. Whether EAC itself minds is not known yet.
+  place of a disabled iGPU. EAC doesn't mind it: full Fortnite matches played with it there.
+- Fortnite's Performance rendering mode hangs the NVIDIA GPU while a match loads
+  (`Xid 109 ... CTX SWITCH TIMEOUT` in the kernel log). DirectX 12 mode works.
 - With impermanence, EAC's service is wiped from `/usr` on every boot and reinstalled on the
   next game launch.
 
