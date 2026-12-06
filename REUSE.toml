@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Jaxxen
+
+version = 1
+
+[[annotations]]
+path = ["LICENSE"]
+SPDX-FileCopyrightText = "2026 Jaxxen"
+SPDX-License-Identifier = "MIT"
