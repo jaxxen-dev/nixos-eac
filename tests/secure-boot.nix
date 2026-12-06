@@ -6,10 +6,11 @@
   pkgs,
   lanzaboote,
   nixos-eac,
+  default ? false,
   ...
 }:
 pkgs.testers.runNixOSTest {
-  name = "nixos-eac-secure-boot";
+  name = "nixos-eac-secure-boot${pkgs.lib.optionalString default "-default"}";
   globalTimeout = 10 * 60;
 
   nodes.machine =
@@ -33,6 +34,11 @@ pkgs.testers.runNixOSTest {
       eac = {
         enable = true;
         autoEnrollKeys.enable = true;
+        inherit default;
+      };
+      system.switch.enable = default;
+      specialisation = lib.mkIf default {
+        regular.configuration.eac.default = lib.mkForce false;
       };
 
       image.repart.partitions = {
@@ -57,7 +63,25 @@ pkgs.testers.runNixOSTest {
     { nodes, ... }:
     (import "${lanzaboote}/nix/tests/lanzaboote/common/image-helper.nix" { inherit (nodes) machine; })
     + ''
-      loader_id = "/sys/firmware/efi/efivars/LoaderImageIdentifier-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
+      eac_kernel = "${nodes.machine.system.build.eacSystem.config.boot.kernelPackages.kernel.modDirVersion}"
+      entry = "/boot/loader/entries/eac-nixos.conf"
+
+      def efivar(name):
+          return machine.succeed(
+              f"tail -c +5 /sys/firmware/efi/efivars/{name}-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\\0' || true"
+          ).strip()
+
+      def eac_bootnum():
+          return machine.succeed("efibootmgr | sed -nE 's/^Boot([0-9A-F]{4})[* ] NixOS EAC\\t.*/\\1/p'").strip()
+
+      def first_in_boot_order():
+          return machine.succeed("efibootmgr | sed -n 's/^BootOrder: //p'").strip().split(",")[0]
+
+      def check_eac_boot():
+          machine.succeed(f'test "$(uname -r)" = {eac_kernel}')
+          t.assertEqual(efivar("LoaderImageIdentifier").lower(), "\\efi\\cachyos-eac\\systemd-bootx64.efi")
+          machine.fail("journalctl -b -u eac-boot-check | grep -F WARNING")
+          print(machine.succeed("eac-status"))
 
       with subtest("lanzaboote generates and enrolls its keys"):
           machine.wait_for_unit("generate-sb-keys.service")
@@ -69,24 +93,40 @@ pkgs.testers.runNixOSTest {
       with subtest("eac.autoEnrollKeys adds the CachyOS EAC CA and the firmware entry"):
           machine.wait_for_unit("eac-auto-enroll.service")
           t.assertIn("Appended the CachyOS EAC CA to db", machine.succeed("journalctl -b -u eac-auto-enroll"))
-          machine.succeed("efibootmgr | grep -F 'NixOS EAC'")
+          t.assertNotEqual(eac_bootnum(), "")
           machine.succeed("test -f /boot/EFI/cachyos-eac/systemd-bootx64.efi")
           machine.succeed("systemctl restart eac-auto-enroll")
           t.assertIn("already in db", machine.succeed("journalctl -b -u eac-auto-enroll"))
+    ''
+    + (
+      if default then
+        ''
+          with subtest("A rebuild with eac.default makes the EAC system the default boot"):
+              machine.succeed("/run/current-system/bin/switch-to-configuration boot")
+              t.assertEqual(efivar("LoaderEntryDefault"), "eac-nixos.conf")
+              t.assertEqual(first_in_boot_order(), eac_bootnum())
+              machine.reboot()
+              machine.wait_for_unit("multi-user.target")
+              check_eac_boot()
+              machine.succeed(f"test -e {entry}")
 
-      with subtest("eac-boot reboots into the EAC system through CachyOS's systemd-boot"):
-          machine.succeed("systemd-run --no-block $(command -v eac-boot)")
-          machine.connected = False
-          machine.wait_for_unit("multi-user.target")
-          machine.succeed('test "$(uname -r)" = ${nodes.machine.system.build.eacSystem.config.boot.kernelPackages.kernel.modDirVersion}')
-          t.assertEqual(
-              machine.succeed(f"tail -c +5 {loader_id} | tr -d '\\0'").strip().lower(),
-              "\\efi\\cachyos-eac\\systemd-bootx64.efi",
-          )
-          machine.fail("journalctl -b -u eac-boot-check | grep -F WARNING")
-          machine.wait_until_succeeds("test ! -e /boot/loader/entries/nixos-eac.conf")
-
-      with subtest("eac-status passes"):
-          print(machine.succeed("eac-status"))
-    '';
+          with subtest("A rebuild without eac.default restores the regular boot"):
+              machine.succeed("/nix/var/nix/profiles/system/specialisation/regular/bin/switch-to-configuration boot")
+              t.assertEqual(efivar("LoaderEntryDefault"), "")
+              t.assertNotEqual(first_in_boot_order(), eac_bootnum())
+              machine.succeed(f"test ! -e {entry}")
+              machine.reboot()
+              machine.wait_for_unit("multi-user.target")
+              machine.succeed(f'test "$(uname -r)" != {eac_kernel}')
+        ''
+      else
+        ''
+          with subtest("eac-boot reboots into the EAC system through CachyOS's systemd-boot"):
+              machine.succeed("systemd-run --no-block $(command -v eac-boot)")
+              machine.connected = False
+              machine.wait_for_unit("multi-user.target")
+              check_eac_boot()
+              machine.wait_until_succeeds(f"test ! -e {entry}")
+        ''
+    );
 }

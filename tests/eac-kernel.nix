@@ -7,7 +7,10 @@ pkgs.testers.runNixOSTest {
   name = "nixos-eac-kernel";
 
   nodes.machine = {
-    imports = [ "${nixos-eac}/eac-system.nix" ];
+    imports = [
+      nixos-eac.nixosModules.default
+      "${nixos-eac}/eac-system.nix"
+    ];
     virtualisation = {
       memorySize = 2048;
       tpm.enable = true;

@@ -47,6 +47,7 @@ let
   inherit (config.hardware) nvidia;
 in
 {
+  eac.isEacSystem = true;
   system.nixos.tags = [ "eac" ];
   boot = {
     kernelPackages = lib.mkForce cachyos.linuxPackages;

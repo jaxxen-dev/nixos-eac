@@ -36,6 +36,7 @@
         policy = import ./policy.nix args;
         eac-kernel = import ./eac-kernel.nix args;
         secure-boot = import ./secure-boot.nix args;
+        secure-boot-default = import ./secure-boot.nix (args // { default = true; });
       };
     };
 }

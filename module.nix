@@ -38,8 +38,32 @@ let
     ca=${cachyos.ca}/cachyos-eac-ca.crt
     label="NixOS EAC"
     loader='\EFI\cachyos-eac\systemd-bootx64.efi'
+    entry=eac-nixos.conf
 
     ${cachyos.signedByCachyOS}
+
+    efivar() {
+      tail -c +5 "/sys/firmware/efi/efivars/$1-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f" 2>/dev/null | tr -d '\0' || true
+    }
+
+    copy() {
+      install -D -m644 "$1" "$esp/$2.new"
+      mv -f "$esp/$2.new" "$esp/$2"
+      if [ -n "''${3:-}" ] && ! signed_by_cachyos "$esp/$2"; then
+        die "$esp/$2 is not signed only by CachyOS"
+      fi
+    }
+
+    # Puts the EAC system $1 on the ESP behind CachyOS's signed systemd-boot
+    install_entry() {
+      copy ${cachyos.systemdBoot}/systemd-bootx64.efi EFI/cachyos-eac/systemd-bootx64.efi signed
+      copy "$1/kernel" EFI/nixos-eac/vmlinuz signed
+      copy "$1/initrd" EFI/nixos-eac/initrd
+      mkdir -p "$esp/loader/entries"
+      printf 'title NixOS (EAC)\nversion %s\nlinux /EFI/nixos-eac/vmlinuz\ninitrd /EFI/nixos-eac/initrd\noptions init=%s/init %s\n' \
+        "$(basename "$1")" "$1" "$(<"$1/kernel-params")" >"$esp/loader/entries/$entry.new"
+      mv -f "$esp/loader/entries/$entry.new" "$esp/loader/entries/$entry"
+    }
 
     enrolled() {
       local tmp der found=1
@@ -222,7 +246,6 @@ let
       ${common}
 
       system=${eacSystem.config.system.build.toplevel}
-      entry=nixos-eac.conf
 
       num=$(bootnum)
       if [ -z "$num" ]; then
@@ -232,21 +255,7 @@ let
         die "the CachyOS EAC CA is not in db, run eac-setup first"
       fi
 
-      copy() {
-        install -D -m644 "$1" "$esp/$2.new"
-        mv -f "$esp/$2.new" "$esp/$2"
-        if [ -n "''${3:-}" ] && ! signed_by_cachyos "$esp/$2"; then
-          die "$esp/$2 is not signed only by CachyOS"
-        fi
-      }
-      copy ${cachyos.systemdBoot}/systemd-bootx64.efi EFI/cachyos-eac/systemd-bootx64.efi signed
-      copy "$system/kernel" EFI/nixos-eac/vmlinuz signed
-      copy "$system/initrd" EFI/nixos-eac/initrd
-
-      mkdir -p "$esp/loader/entries"
-      printf 'title NixOS (EAC)\nversion %s\nlinux /EFI/nixos-eac/vmlinuz\ninitrd /EFI/nixos-eac/initrd\noptions init=%s/init %s\n' \
-        "$(basename "$system")" "$system" "$(<"$system/kernel-params")" >"$esp/loader/entries/$entry.new"
-      mv -f "$esp/loader/entries/$entry.new" "$esp/loader/entries/$entry"
+      install_entry "$system"
 
       undo() {
         efibootmgr --quiet --delete-bootnext || true
@@ -263,6 +272,47 @@ let
       fi
     '';
   };
+
+  eac-default = pkgs.writeShellApplication {
+    name = "eac-default";
+    inherit runtimeInputs;
+    text = ''
+      ${common}
+
+      default=${if cfg.default then "1" else "0"}
+      num=$(bootnum)
+      order=$(efibootmgr | sed -n 's/^BootOrder: //p')
+      others=$(tr ',' '\n' <<<"$order" | grep -vx "''${num:-none}" | paste -sd, - || true)
+
+      if [ "$default" = 1 ]; then
+        if [ -z "$num" ] || ! enrolled "$ca"; then
+          echo "eac.default: the EAC system isn't the default boot yet, run eac-setup first" >&2
+          exit 0
+        fi
+        install_entry ${eacSystem.config.system.build.toplevel}
+        bootctl set-default "$entry"
+        if [ "''${order%%,*}" != "$num" ]; then
+          efibootmgr --quiet --bootorder "$num''${others:+,$others}"
+        fi
+        echo "eac.default: the EAC system is the default boot"
+      else
+        if [ "$(efivar LoaderEntryDefault)" = "$entry" ]; then
+          bootctl set-default ""
+          rm -rf "$esp/loader/entries/$entry" "$esp/EFI/nixos-eac"
+          echo "eac.default: the EAC system is no longer the default boot"
+        fi
+        if [ -n "$num" ] && [ "''${order%%,*}" = "$num" ]; then
+          efibootmgr --quiet --bootorder "''${others:+$others,}$num"
+        fi
+      fi
+    '';
+  };
+
+  installBootLoader = pkgs.writeShellScript "install-bootloader-eac" ''
+    set -e
+    ${config.boot.loader.external.installHook} "$@"
+    ${lib.getExe eac-default} || echo "nixos-eac: updating the EAC boot failed, see above" >&2
+  '';
 in
 {
   options.eac = {
@@ -275,6 +325,24 @@ in
           EAC firmware boot entry, once Secure Boot is on with lanzaboote's keys.
         '';
       };
+    };
+
+    default = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether to boot the EAC system by default, so protected games run without eac-boot. Every
+        rebuild then points the EAC boot entry at the new generation, makes it the default of
+        CachyOS's systemd-boot and moves the NixOS EAC firmware entry to the front of BootOrder.
+        The EAC kernel and initrd stay on the ESP. Turning this off and rebuilding undoes it.
+      '';
+    };
+
+    isEacSystem = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      internal = true;
+      description = "Whether this is the EAC system that nixos-eac builds from the host's configuration.";
     };
   };
 
@@ -303,25 +371,28 @@ in
       eac-setup
       eac-status
     ]
-    ++ lib.optional (!config.isSpecialisation) eac-boot;
+    ++ lib.optional (!cfg.isEacSystem) eac-boot;
 
-    system.build = lib.mkIf (!config.isSpecialisation) { inherit eacSystem; };
+    system.build = lib.mkIf (!cfg.isEacSystem) {
+      inherit eacSystem;
+      installBootLoader = lib.mkIf (lanzaboote.enable or false) (lib.mkForce installBootLoader);
+    };
 
     systemd.services = {
-      eac-boot-cleanup = {
+      eac-boot-cleanup = lib.mkIf (!cfg.default) {
         description = "Remove the one-shot EAC boot entry from the ESP";
         wantedBy = [ "multi-user.target" ];
         unitConfig = {
           RequiresMountsFor = esp;
-          ConditionPathExists = "${esp}/loader/entries/nixos-eac.conf";
+          ConditionPathExists = "${esp}/loader/entries/eac-nixos.conf";
         };
         serviceConfig.Type = "oneshot";
         script = ''
-          rm -rf ${esp}/loader/entries/nixos-eac.conf ${esp}/EFI/nixos-eac
+          rm -rf ${esp}/loader/entries/eac-nixos.conf ${esp}/EFI/nixos-eac
         '';
       };
 
-      eac-auto-enroll = lib.mkIf (cfg.autoEnrollKeys.enable && !config.isSpecialisation) {
+      eac-auto-enroll = lib.mkIf (cfg.autoEnrollKeys.enable && !cfg.isEacSystem) {
         description = "Add the CachyOS EAC CA to db and create the EAC firmware boot entry";
         wantedBy = [ "multi-user.target" ];
         after = [ "generate-sb-keys.service" ];

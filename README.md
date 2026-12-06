@@ -64,6 +64,13 @@ sudo eac-boot
 
 reboots once into the EAC system. In it, `sudo eac-status` checks every requirement.
 
+To skip the reboot, `eac.default = true` makes the EAC system the default boot. Every rebuild
+then points the EAC boot entry at the new generation, makes it the default of CachyOS's
+systemd-boot and moves the `NixOS EAC` firmware entry to the front of `BootOrder`. Your regular
+generations stay in the boot menu. The EAC kernel and initrd stay on the ESP between boots, where
+`eac-boot` would otherwise copy them fresh each time. Turning it off and rebuilding restores the
+regular boot.
+
 ---
 
 ## Policy
@@ -92,7 +99,8 @@ EAC boot.
   `sysctl.kernel.kexec_load_disabled=1`, `lsm=landlock,lockdown,yama,integrity,bpf`
 - nix-ld, and the directories EAC's installer writes its service to
 - booted through `\EFI\cachyos-eac\systemd-bootx64.efi` from a one-shot loader entry that
-  `eac-boot` writes and a service removes after boot
+  `eac-boot` writes and a service removes after boot, or with `eac.default`, from an entry that
+  every rebuild updates
 - when started by any other bootloader, for example by picking `NixOS (EAC)` in lanzaboote's
   menu, a warning stays on the console for 15 seconds before the display manager starts
 
@@ -126,6 +134,9 @@ with a summary to paste into pull requests:
 - secure boot vm test: in QEMU with Secure Boot and a TPM, lanzaboote generates and enrolls its
   keys, `eac.autoEnrollKeys` adds the CachyOS EAC CA, `eac-boot` reboots through CachyOS's
   signed systemd-boot, and `eac-status` passes
+- eac.default vm test: the same machine with `eac.default`. A rebuild makes the EAC system the
+  default boot, it boots straight into it, `eac-status` passes, and a rebuild without the option
+  restores the regular boot
 
 The VM tests need KVM. `tests/` is its own flake, so nixos-eac itself has no inputs.
 
