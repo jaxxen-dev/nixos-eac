@@ -65,11 +65,12 @@ sudo eac-boot
 reboots once into the EAC system. In it, `sudo eac-status` checks every requirement.
 
 To skip the reboot, `eac.default = true` makes the EAC system the default boot. Every rebuild
-then points the EAC boot entry at the new generation, makes it the default of CachyOS's
-systemd-boot and moves the `NixOS EAC` firmware entry to the front of `BootOrder`. Your regular
-generations stay in the boot menu. The EAC kernel and initrd stay on the ESP between boots, where
-`eac-boot` would otherwise copy them fresh each time. Turning it off and rebuilding restores the
-regular boot.
+then replaces lanzaboote's systemd-boot on the ESP (`\EFI\BOOT\BOOTX64.EFI` and
+`\EFI\systemd\systemd-bootx64.efi`) with CachyOS's signed one, which boots the EAC entry by
+default, and points that entry at the new generation. It doesn't depend on `BootOrder`, which
+some firmware resets. Your regular generations stay in the boot menu. The EAC kernel and initrd
+stay on the ESP between boots, where `eac-boot` would otherwise copy them fresh each time.
+Turning it off and rebuilding lets lanzaboote put its own systemd-boot back.
 
 ---
 

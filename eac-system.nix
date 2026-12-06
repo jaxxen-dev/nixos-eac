@@ -65,6 +65,8 @@ in
       description = "Check that CachyOS's signed systemd-boot started this boot";
       wantedBy = [ "multi-user.target" ];
       before = [ "display-manager.service" ];
+      unitConfig.RequiresMountsFor = config.boot.loader.efi.efiSysMountPoint;
+      path = [ pkgs.sbsigntool ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -72,8 +74,9 @@ in
         TimeoutStartSec = 60;
       };
       script = ''
+        ${cachyos.signedByCachyOS}
         loader=$(tail -c +5 /sys/firmware/efi/efivars/LoaderImageIdentifier-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\0')
-        if [ "''${loader,,}" = '\efi\cachyos-eac\systemd-bootx64.efi' ]; then
+        if [ -n "$loader" ] && signed_by_cachyos "${config.boot.loader.efi.efiSysMountPoint}''${loader//\\//}"; then
           exit 0
         fi
         echo

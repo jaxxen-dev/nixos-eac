@@ -280,30 +280,23 @@ let
       ${common}
 
       default=${if cfg.default then "1" else "0"}
-      num=$(bootnum)
-      order=$(efibootmgr | sed -n 's/^BootOrder: //p')
-      others=$(tr ',' '\n' <<<"$order" | grep -vx "''${num:-none}" | paste -sd, - || true)
 
       if [ "$default" = 1 ]; then
-        if [ -z "$num" ] || ! enrolled "$ca"; then
+        # Without the CA in db the firmware would refuse CachyOS's systemd-boot and boot nothing
+        if ! enrolled "$ca"; then
           echo "eac.default: the EAC system isn't the default boot yet, run eac-setup first" >&2
           exit 0
         fi
         install_entry ${eacSystem.config.system.build.toplevel}
+        # Lanzaboote puts its own systemd-boot back here on every rebuild, before this runs
+        copy ${cachyos.systemdBoot}/systemd-bootx64.efi EFI/BOOT/BOOTX64.EFI signed
+        copy ${cachyos.systemdBoot}/systemd-bootx64.efi EFI/systemd/systemd-bootx64.efi signed
         bootctl set-default "$entry"
-        if [ "''${order%%,*}" != "$num" ]; then
-          efibootmgr --quiet --bootorder "$num''${others:+,$others}"
-        fi
         echo "eac.default: the EAC system is the default boot"
-      else
-        if [ "$(efivar LoaderEntryDefault)" = "$entry" ]; then
-          bootctl set-default ""
-          rm -rf "$esp/loader/entries/$entry" "$esp/EFI/nixos-eac"
-          echo "eac.default: the EAC system is no longer the default boot"
-        fi
-        if [ -n "$num" ] && [ "''${order%%,*}" = "$num" ]; then
-          efibootmgr --quiet --bootorder "''${others:+$others,}$num"
-        fi
+      elif [ "$(efivar LoaderEntryDefault)" = "$entry" ]; then
+        bootctl set-default ""
+        rm -rf "$esp/loader/entries/$entry" "$esp/EFI/nixos-eac"
+        echo "eac.default: the EAC system is no longer the default boot"
       fi
     '';
   };
@@ -332,9 +325,10 @@ in
       default = false;
       description = ''
         Whether to boot the EAC system by default, so protected games run without eac-boot. Every
-        rebuild then points the EAC boot entry at the new generation, makes it the default of
-        CachyOS's systemd-boot and moves the NixOS EAC firmware entry to the front of BootOrder.
-        The EAC kernel and initrd stay on the ESP. Turning this off and rebuilding undoes it.
+        rebuild then replaces lanzaboote's systemd-boot on the ESP with CachyOS's signed one, which
+        boots the EAC entry by default and still lists the regular generations, and points that
+        entry at the new generation. The EAC kernel and initrd stay on the ESP. Turning this off and
+        rebuilding lets lanzaboote put its own systemd-boot back.
       '';
     };
 

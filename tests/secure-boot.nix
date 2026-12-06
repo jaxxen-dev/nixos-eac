@@ -77,9 +77,12 @@ pkgs.testers.runNixOSTest {
       def first_in_boot_order():
           return machine.succeed("efibootmgr | sed -n 's/^BootOrder: //p'").strip().split(",")[0]
 
-      def check_eac_boot():
+      cachyos_loader = "/boot/EFI/cachyos-eac/systemd-bootx64.efi"
+      loaders = ["/boot/EFI/BOOT/BOOTX64.EFI", "/boot/EFI/systemd/systemd-bootx64.efi"]
+
+      def check_eac_boot(loader):
           machine.succeed(f'test "$(uname -r)" = {eac_kernel}')
-          t.assertEqual(efivar("LoaderImageIdentifier").lower(), "\\efi\\cachyos-eac\\systemd-bootx64.efi")
+          t.assertEqual(efivar("LoaderImageIdentifier").lower(), loader)
           machine.fail("journalctl -b -u eac-boot-check | grep -F WARNING")
           print(machine.succeed("eac-status"))
 
@@ -104,16 +107,19 @@ pkgs.testers.runNixOSTest {
           with subtest("A rebuild with eac.default makes the EAC system the default boot"):
               machine.succeed("/run/current-system/bin/switch-to-configuration boot")
               t.assertEqual(efivar("LoaderEntryDefault"), "eac-nixos.conf")
-              t.assertEqual(first_in_boot_order(), eac_bootnum())
+              for path in loaders:
+                  machine.succeed(f"cmp {cachyos_loader} {path}")
+              t.assertNotEqual(first_in_boot_order(), eac_bootnum())
               machine.reboot()
               machine.wait_for_unit("multi-user.target")
-              check_eac_boot()
+              check_eac_boot("\\efi\\boot\\bootx64.efi")
               machine.succeed(f"test -e {entry}")
 
           with subtest("A rebuild without eac.default restores the regular boot"):
               machine.succeed("/nix/var/nix/profiles/system/specialisation/regular/bin/switch-to-configuration boot")
               t.assertEqual(efivar("LoaderEntryDefault"), "")
-              t.assertNotEqual(first_in_boot_order(), eac_bootnum())
+              for path in loaders:
+                  machine.fail(f"cmp {cachyos_loader} {path}")
               machine.succeed(f"test ! -e {entry}")
               machine.reboot()
               machine.wait_for_unit("multi-user.target")
@@ -125,7 +131,7 @@ pkgs.testers.runNixOSTest {
               machine.succeed("systemd-run --no-block $(command -v eac-boot)")
               machine.connected = False
               machine.wait_for_unit("multi-user.target")
-              check_eac_boot()
+              check_eac_boot("\\efi\\cachyos-eac\\systemd-bootx64.efi")
               machine.wait_until_succeeds(f"test ! -e {entry}")
         ''
     );
