@@ -72,6 +72,10 @@ some firmware resets. Your regular generations stay in the boot menu. The EAC ke
 stay on the ESP between boots, where `eac-boot` would otherwise copy them fresh each time.
 Turning it off and rebuilding lets lanzaboote put its own systemd-boot back.
 
+Turn `eac.default` on only once Secure Boot and the CachyOS EAC CA are set up, and leave it off
+when installing NixOS. If the firmware still trusts the CA from an earlier install, the installer
+would make the EAC system the first thing to boot, before lanzaboote's own keys are enrolled.
+
 ---
 
 ## Policy
@@ -106,6 +110,55 @@ EAC boot.
   menu, a warning stays on the console for 15 seconds before the display manager starts
 
 Everything else is your configuration.
+
+---
+
+## Trust and security
+
+What you trust that you didn't before:
+
+- **CachyOS's builds.** The EAC kernel, its NVIDIA modules and the signed systemd-boot are
+  CachyOS's binaries, used as-is. Rebuilding them would drop the signature EAC checks, so you
+  trust CachyOS's build machines and signing key. nixos-eac pins them by hash.
+- **CachyOS's CA in `db`, for every boot.** Once it's enrolled, your firmware starts anything
+  CachyOS signs, including its kernel with an initrd nothing verifies. Someone with access to your
+  ESP could add such an entry and make it the default. If `db` already trusts Microsoft's
+  third-party UEFI CA, as most do, shim-signed distributions already allowed the same.
+- **Epic's EAC service.** On the first launch of a protected game, the game downloads Epic's
+  closed-source `easyanticheat_eos` and installs it as a systemd service through pkexec. It runs
+  as root without sandboxing, loads eBPF programs into the kernel and reads the TPM's boot log.
+  Nothing in your configuration pins or reviews it, and what it sends to Epic isn't documented
+  beyond Epic's privacy policy.
+
+What the EAC boot gives up compared with lanzaboote:
+
+- Only the kernel's signature is checked. The initrd and the kernel command line come from the
+  ESP, and they're measured into the TPM (PCRs 9 and 12) but not enforced. `eac-boot` copies them
+  from the Nix store right before rebooting, which leaves no window for an offline change. With
+  `eac.default` they stay on the ESP.
+- nix-ld is on, so foreign dynamically linked binaries run.
+
+While a protected game runs, assume EAC can read everything on the machine:
+
+- It runs as root with every capability, so `kernel.yama.ptrace_scope` doesn't stop it from
+  reading other processes' memory, and its eBPF programs aren't subject to Yama at all.
+- EAC requires lockdown in integrity mode, which still lets root read kernel memory, including
+  the LUKS volume key while the disk is unlocked. Confidentiality mode would block that, and EAC
+  refuses it.
+- Root can read every file.
+
+What limits it:
+
+- The CachyOS kernel and EAC only run in the EAC boot, and EAC's service only while a protected
+  game does. Its socket starts it, and it exits with the game.
+- It lives in `/usr/local/bin` and `/usr/lib/systemd/system`, so a system that rolls back `/` on
+  boot wipes it every reboot.
+- Private keys on hardware tokens, like FIDO2 SSH keys or a FIDO2 LUKS unlock, can't be copied,
+  only used with a touch.
+
+Treat the EAC boot as a gaming-only session: don't unlock password managers or sign in to
+anything sensitive there. Don't sandbox or restrict EAC's service either. It breaks, and to EAC
+it would look like tampering.
 
 ---
 
