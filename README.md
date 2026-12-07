@@ -164,15 +164,22 @@ it would look like tampering.
 
 ## Updating CachyOS's packages
 
-`cachyos.nix` holds every pin. The kernel, its headers and `nvidia-open` are built together,
-so they move together:
+`pins.nix` holds every version and hash. `./update.sh` rewrites it for CachyOS's newest EAC
+packages:
 
-1. Set `kernelVersion` and the hashes of `linux-cachyos-eac`, `linux-cachyos-eac-headers` and
-   `linux-cachyos-eac-nvidia-open`.
-2. Set `nvidiaVersion` to the `nvidia-utils` version that `nvidia-open`'s `.PKGINFO` depends on,
-   and update the four NVIDIA hashes when it changes.
+- it waits until the kernel, its headers and `nvidia-open` share a version, since CachyOS builds
+  them together
+- every new package has to carry a valid signature from CachyOS's key, fetched from
+  keys.openpgp.org by its fingerprint
+- the NVIDIA driver follows the `nvidia-utils` version that `nvidia-open` depends on, and its
+  four hashes come along when it changes
 
-A mismatched NVIDIA version fails the build.
+`.github/workflows/update.yml` runs it every day and opens or updates a pull request on the
+`cachyos-update/auto` branch. Check that out and run `./ci.sh` before merging. The workflow needs
+a `PAT` secret with contents and pull request write access to this repository, so that its pull
+requests trigger the checks.
+
+A mismatched NVIDIA version still fails the build.
 
 ---
 

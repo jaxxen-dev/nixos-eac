@@ -4,9 +4,10 @@
 
 { lib, pkgs }:
 let
-  kernelVersion = "7.3.7-3";
+  pins = import ./pins.nix;
+  kernelVersion = pins.kernel.version;
   modDirVersion = "${kernelVersion}-cachyos-eac";
-  nvidiaVersion = "620.85.02";
+  nvidiaVersion = pins.nvidia.version;
 
   # CachyOS's mirror only keeps the newest build; older ones move to the archive.
   fetchCachyOS =
@@ -20,7 +21,7 @@ let
     };
 
   ca = pkgs.runCommand "cachyos-eac-ca" { nativeBuildInputs = [ pkgs.zstd ]; } ''
-    tar --zstd -xf ${fetchCachyOS "cachyos-eac-signing-key-1-2-any.pkg.tar.zst" "sha256-qnr47+0KwggYoPxCMiFQckI3arqzJJusQVJN3ztLxI0="}
+    tar --zstd -xf ${fetchCachyOS "cachyos-eac-signing-key-${pins.signingKey.version}-any.pkg.tar.zst" pins.signingKey.hash}
     install -Dm644 -t $out usr/share/cachyos-eac/cachyos-eac-ca.{crt,der}
   '';
 
@@ -40,7 +41,7 @@ let
         ];
       }
       ''
-        tar --zstd -xf ${fetchCachyOS "systemd-boot-cachyos-signed-262.2_1-1-x86_64.pkg.tar.zst" "sha256-VVOov5qZydkkFEFOmRT7A1YIrr8AnDea8NNnJXqt/KY="}
+        tar --zstd -xf ${fetchCachyOS "systemd-boot-cachyos-signed-${pins.systemdBoot.version}-x86_64.pkg.tar.zst" pins.systemdBoot.hash}
         ${signedByCachyOS}
         signed_by_cachyos usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
         install -Dm644 usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed $out/systemd-bootx64.efi
@@ -55,7 +56,7 @@ let
   kernel = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
     pname = "linux-cachyos-eac";
     version = kernelVersion;
-    src = fetchCachyOS "linux-cachyos-eac-${kernelVersion}-x86_64.pkg.tar.zst" "sha256-HwFpVfMGTW0ui8KSYP62ps7hXAXOqGVqk1t1kNNNTMM=";
+    src = fetchCachyOS "linux-cachyos-eac-${kernelVersion}-x86_64.pkg.tar.zst" pins.kernel.hash;
     nativeBuildInputs = [
       pkgs.zstd
       pkgs.kmod
@@ -80,7 +81,7 @@ let
       configfile =
         pkgs.runCommand "linux-cachyos-eac-${kernelVersion}-config" { nativeBuildInputs = [ pkgs.zstd ]; }
           ''
-            tar --zstd -xOf ${fetchCachyOS "linux-cachyos-eac-headers-${kernelVersion}-x86_64.pkg.tar.zst" "sha256-ti47O9YNXcJ2No9Z6FB6GKnHRYm3Id+Hf8iPH+nbyF8="} \
+            tar --zstd -xOf ${fetchCachyOS "linux-cachyos-eac-headers-${kernelVersion}-x86_64.pkg.tar.zst" pins.kernel.headersHash} \
               --wildcards '*/build/.config' >$out
             ${lib.concatMapAttrsStringSep "\n" (k: v: "grep -qx CONFIG_${k}=${v} $out") kconfig}
           '';
@@ -118,7 +119,7 @@ let
         ];
       }
       ''
-        tar --zstd -xf ${fetchCachyOS "linux-cachyos-eac-nvidia-open-${kernelVersion}-x86_64.pkg.tar.zst" "sha256-3/l5p9AWC3tlnOW2xQ3ph7cXsAZ+ZGPOTxk/2hcqjfA="}
+        tar --zstd -xf ${fetchCachyOS "linux-cachyos-eac-nvidia-open-${kernelVersion}-x86_64.pkg.tar.zst" pins.kernel.nvidiaOpenHash}
         dir=usr/lib/modules/${modDirVersion}/extramodules
         version=$(modinfo -F version $dir/nvidia.ko.zst)
         if [ "$version" != ${nvidiaVersion} ]; then
@@ -136,10 +137,12 @@ let
   nvidia =
     (pkgs.linuxPackages.nvidiaPackages.mkDriver {
       version = nvidiaVersion;
-      sha256_64bit = "sha256-fk2KHmkMo9S5vVZQ0ZRQuGTvlw600Kizp038uEOV5TQ=";
-      openSha256 = "sha256-pMAfJikevW482raBJdRBfqMwP9tJemA2znTVJRumPCo=";
-      settingsSha256 = "sha256-FNI2CPrH4Bwde4lHH4jiR8veuZLkz9mzJqnYfRRkMws=";
-      persistencedSha256 = "sha256-VpnStvOPKS7teaUY3enObBuDSaS4F1p71ZyXBV8T8as=";
+      inherit (pins.nvidia)
+        sha256_64bit
+        openSha256
+        settingsSha256
+        persistencedSha256
+        ;
     }).overrideAttrs
       (old: {
         passthru = old.passthru // {

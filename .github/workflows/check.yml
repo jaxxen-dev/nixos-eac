@@ -21,7 +21,7 @@ jobs:
         run: |
           nix run --inputs-from ./tests nixpkgs#statix -- check .
           nix run --inputs-from ./tests nixpkgs#deadnix -- --fail .
-          nix run --inputs-from ./tests nixpkgs#shellcheck -- ci.sh
+          nix run --inputs-from ./tests nixpkgs#shellcheck -- ci.sh update.sh
       - name: flake check
         run: |
           nix flake check
