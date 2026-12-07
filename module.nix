@@ -1,6 +1,7 @@
-/* SPDX-License-Identifier: MIT
- * Copyright (C) 2026 Jaxxen
- */
+/*
+  SPDX-License-Identifier: MIT
+  Copyright (C) 2026 Jaxxen
+*/
 
 {
   config,
@@ -142,7 +143,7 @@ let
         die "Secure Boot is off"
       fi
       if sb_var SetupMode; then
-        die "the firmware is in Setup Mode, let lanzaboote enroll your keys first"
+        die "the firmware is in Setup Mode, let Lanzaboote enroll your keys first"
       fi
       if [ "$(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null)" != 2 ]; then
         die "no TPM 2.0 found"
@@ -315,7 +316,7 @@ in
       enable = lib.mkEnableOption "" // {
         description = ''
           Whether to automatically add the CachyOS EAC CA to the Secure Boot database and create the
-          EAC firmware boot entry, once Secure Boot is on with lanzaboote's keys.
+          EAC firmware boot entry, once Secure Boot is on with Lanzaboote's keys.
         '';
       };
     };
@@ -325,10 +326,10 @@ in
       default = false;
       description = ''
         Whether to boot the EAC system by default, so protected games run without eac-boot. Every
-        rebuild then replaces lanzaboote's systemd-boot on the ESP with CachyOS's signed one, which
-        boots the EAC entry by default and still lists the regular generations, and points that
-        entry at the new generation. The EAC kernel and initrd stay on the ESP. Turning this off and
-        rebuilding lets lanzaboote put its own systemd-boot back.
+        nixos-rebuild boot or switch then replaces Lanzaboote's systemd-boot on the ESP with
+        CachyOS's signed one, which boots the EAC entry by default and still lists the regular
+        generations, and points that entry at the new generation. The EAC kernel and initrd stay on
+        the ESP. Turning this off and rebuilding lets Lanzaboote put its own systemd-boot back.
       '';
     };
 
@@ -352,7 +353,7 @@ in
           && (lanzaboote.autoGenerateKeys.enable or false)
           && (lanzaboote.autoEnrollKeys.enable or false);
         message = ''
-          nixos-eac: EAC is only proven with this lanzaboote setup, which leaves sbctl's keys in
+          nixos-eac: EAC is only proven with this Lanzaboote setup, which leaves sbctl's keys in
           charge of the firmware so the CachyOS EAC CA can be added to db:
             boot.lanzaboote.enable = true;
             boot.lanzaboote.autoGenerateKeys.enable = true;

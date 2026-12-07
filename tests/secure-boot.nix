@@ -1,16 +1,31 @@
-/* SPDX-License-Identifier: MIT
- * Copyright (C) 2026 Jaxxen
- */
+/*
+  SPDX-License-Identifier: MIT
+  Copyright (C) 2026 Jaxxen
+*/
 
 {
   pkgs,
   lanzaboote,
   nixos-eac,
   default ? false,
+  removal ? false,
   ...
 }:
+let
+  inherit (pkgs) lib;
+
+  readmeRemovalCommands = lib.pipe "${nixos-eac}/README.md" [
+    builtins.readFile
+    (lib.splitString "## Removing nixos-eac\n")
+    (lib.flip lib.elemAt 1)
+    (lib.splitString "```bash\n")
+    (lib.flip lib.elemAt 1)
+    (lib.splitString "```")
+    lib.head
+  ];
+in
 pkgs.testers.runNixOSTest {
-  name = "nixos-eac-secure-boot${pkgs.lib.optionalString default "-default"}";
+  name = "nixos-eac-secure-boot${lib.optionalString default "-default"}${lib.optionalString removal "-removal"}";
   globalTimeout = 10 * 60;
 
   nodes.machine =
@@ -37,8 +52,9 @@ pkgs.testers.runNixOSTest {
         inherit default;
       };
       system.switch.enable = default;
-      specialisation = lib.mkIf default {
-        regular.configuration.eac.default = lib.mkForce false;
+      specialisation = {
+        regular = lib.mkIf default { configuration.eac.default = lib.mkForce false; };
+        removed = lib.mkIf removal { configuration.eac.enable = lib.mkForce false; };
       };
 
       image.repart.partitions = {
@@ -86,7 +102,7 @@ pkgs.testers.runNixOSTest {
           machine.fail("journalctl -b -u eac-boot-check | grep -F WARNING")
           print(machine.succeed("eac-status"))
 
-      with subtest("lanzaboote generates and enrolls its keys"):
+      with subtest("Lanzaboote generates and enrolls its keys"):
           machine.wait_for_unit("generate-sb-keys.service")
           machine.wait_for_unit("prepare-sb-auto-enroll.service")
           machine.reboot()
@@ -124,6 +140,38 @@ pkgs.testers.runNixOSTest {
               machine.reboot()
               machine.wait_for_unit("multi-user.target")
               machine.succeed(f'test "$(uname -r)" != {eac_kernel}')
+        ''
+      else if removal then
+        ''
+          ca_cert = "/var/lib/sbctl/keys/custom/db/cachyos-eac-ca.der"
+
+          def der_hashes(directory):
+              return sorted(machine.succeed(f"sha256sum {directory}/*.der | cut -d' ' -f1").split())
+
+          def enrolled_db():
+              machine.succeed("rm -rf /tmp/enrolled && sbctl --disable-landlock --quiet export-enrolled-keys --dir /tmp/enrolled >/dev/null")
+              return der_hashes("/tmp/enrolled/DB")
+
+          with subtest("The README's removal commands put db back and remove the firmware entry and loader"):
+              ca = machine.succeed(f"sha256sum {ca_cert} | cut -d' ' -f1").strip()
+              before = der_hashes("/var/lib/nixos-eac/keys-*/before/DB")
+              t.assertNotIn(ca, before)
+              t.assertIn(ca, enrolled_db())
+              print(machine.succeed(${builtins.toJSON readmeRemovalCommands}))
+              t.assertEqual(enrolled_db(), before)
+              machine.succeed(f"test ! -e {ca_cert}")
+              t.assertEqual(eac_bootnum(), "")
+              machine.succeed("test ! -e /boot/EFI/cachyos-eac")
+
+          with subtest("With nixos-eac off, Lanzaboote boots with Secure Boot on and db stays as it was"):
+              uki = machine.succeed("basename /boot/EFI/Linux/*specialisation-removed*.efi").strip()
+              machine.succeed(f"bootctl set-oneshot {uki}")
+              machine.reboot()
+              machine.wait_for_unit("multi-user.target")
+              t.assertEqual(efivar("LoaderEntrySelected"), uki)
+              t.assertIn("Secure Boot: enabled (user)", machine.succeed("bootctl status"))
+              machine.fail("systemctl cat eac-auto-enroll.service")
+              t.assertEqual(enrolled_db(), before)
         ''
       else
         ''

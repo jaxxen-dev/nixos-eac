@@ -164,8 +164,8 @@ body=$(
   echo
   echo "<!-- nixos-eac: ci.sh notice -->"
   echo "> [!IMPORTANT]"
-  echo "> GitHub runs the lint, flake and policy checks, but not the VM tests, which need KVM. Run"
-  echo "> \`./ci.sh\` on a machine with KVM and paste the summary it prints at the end into this pull request."
+  echo "> GitHub runs the lint, flake and policy checks, but not the VM tests yet. Run \`./ci.sh\` on a"
+  echo "> machine with KVM and paste the summary it prints at the end into this pull request."
 )
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then

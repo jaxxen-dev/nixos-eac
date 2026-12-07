@@ -1,6 +1,7 @@
-/* SPDX-License-Identifier: MIT
- * Copyright (C) 2026 Jaxxen
- */
+/*
+  SPDX-License-Identifier: MIT
+  Copyright (C) 2026 Jaxxen
+*/
 
 {
   pkgs,
@@ -47,23 +48,22 @@ let
     let
       found = messages modules;
     in
-    lib.assertMsg (lib.any (lib.hasInfix needle) found)
-      "${name}: expected a failed assertion containing '${needle}', got ${builtins.toJSON found}";
+    lib.assertMsg (lib.any (lib.hasInfix needle) found) "${name}: expected a failed assertion containing '${needle}', got ${builtins.toJSON found}";
 
   warns =
     name: needle: modules:
     let
       found = (host modules).config.system.build.eacSystem.config.warnings;
     in
-    lib.assertMsg (lib.any (lib.hasInfix needle) found)
-      "${name}: expected a warning containing '${needle}', got ${builtins.toJSON found}";
+    lib.assertMsg (lib.any (lib.hasInfix needle) found) "${name}: expected a warning containing '${needle}', got ${builtins.toJSON found}";
 
   good = host [ ];
 in
-assert lib.assertMsg (messages [ ] == [ ])
-  "a compliant host has failed assertions: ${builtins.toJSON (messages [ ])}";
+assert lib.assertMsg (
+  messages [ ] == [ ]
+) "a compliant host has failed assertions: ${builtins.toJSON (messages [ ])}";
 assert builtins.isString good.config.system.build.toplevel.drvPath;
-assert fails "lanzaboote without auto-enrolled keys" "only proven with this lanzaboote setup" [
+assert fails "Lanzaboote without auto-enrolled keys" "only proven with this Lanzaboote setup" [
   { boot.lanzaboote.autoEnrollKeys.enable = lib.mkForce false; }
 ];
 assert fails "iommu=pt" "contradict EAC's requirements: iommu=pt" [

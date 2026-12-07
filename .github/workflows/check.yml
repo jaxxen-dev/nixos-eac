@@ -17,11 +17,12 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22 (Mar 2026)
       - uses: DeterminateSystems/magic-nix-cache-action@565684385bcd71bad329742eefe8d12f2e765b39 # v13 (Jul 2025)
         continue-on-error: true
-      - name: lint (statix + deadnix + shellcheck)
+      - name: lint (statix + deadnix + shellcheck + reuse)
         run: |
           nix run --inputs-from ./tests nixpkgs#statix -- check .
           nix run --inputs-from ./tests nixpkgs#deadnix -- --fail .
           nix run --inputs-from ./tests nixpkgs#shellcheck -- ci.sh update.sh
+          nix run --inputs-from ./tests nixpkgs#reuse -- lint
       - name: flake check
         run: |
           nix flake check
@@ -42,3 +43,5 @@ jobs:
         run: nix build ./tests#checks.x86_64-linux.secure-boot --no-link -L
       - name: eac.default vm test
         run: nix build ./tests#checks.x86_64-linux.secure-boot-default --no-link -L
+      - name: removal vm test
+        run: nix build ./tests#checks.x86_64-linux.secure-boot-removal --no-link -L

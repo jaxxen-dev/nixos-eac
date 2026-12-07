@@ -1,6 +1,7 @@
-/* SPDX-License-Identifier: MIT
- * Copyright (C) 2026 Jaxxen
- */
+/*
+  SPDX-License-Identifier: MIT
+  Copyright (C) 2026 Jaxxen
+*/
 
 { pkgs, nixos-eac, ... }:
 pkgs.testers.runNixOSTest {

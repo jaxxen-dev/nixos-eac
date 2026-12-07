@@ -1,6 +1,7 @@
-/* SPDX-License-Identifier: MIT
- * Copyright (C) 2026 Jaxxen
- */
+/*
+  SPDX-License-Identifier: MIT
+  Copyright (C) 2026 Jaxxen
+*/
 
 { lib, pkgs }:
 let
@@ -88,10 +89,12 @@ let
       config = {
         isSet = option: kconfig ? ${option};
         isYes = option: (kconfig.${option} or null) == "y";
-        isEnabled = option: lib.elem (kconfig.${option} or null) [
-          "y"
-          "m"
-        ];
+        isEnabled =
+          option:
+          lib.elem (kconfig.${option} or null) [
+            "y"
+            "m"
+          ];
       };
       features = {
         efiBootStub = true;
