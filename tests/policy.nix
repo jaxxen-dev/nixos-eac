@@ -50,12 +50,40 @@ let
     in
     lib.assertMsg (lib.any (lib.hasInfix needle) found) "${name}: expected a failed assertion containing '${needle}', got ${builtins.toJSON found}";
 
+  warnings =
+    modules:
+    lib.filter (lib.hasPrefix "nixos-eac") (
+      (host modules).config.warnings ++ (host modules).config.system.build.eacSystem.config.warnings
+    );
+
   warns =
     name: needle: modules:
     let
-      found = (host modules).config.system.build.eacSystem.config.warnings;
+      found = warnings modules;
     in
     lib.assertMsg (lib.any (lib.hasInfix needle) found) "${name}: expected a warning containing '${needle}', got ${builtins.toJSON found}";
+
+  quiet =
+    name: modules:
+    let
+      found = warnings modules;
+    in
+    lib.assertMsg (
+      found == [ ]
+    ) "${name}: expected no nixos-eac warnings, got ${builtins.toJSON found}";
+
+  autoEnroll =
+    modules:
+    (host ([ { eac.autoEnrollKeys.enable = true; } ] ++ modules))
+    .config.systemd.services.eac-auto-enroll.serviceConfig.ExecStart;
+
+  kernelPatch.boot.kernelPatches = [
+    {
+      name = "example";
+      patch = null;
+    }
+  ];
+  v4l2loopback.boot.extraModulePackages = [ pkgs.linuxPackages.v4l2loopback ];
 
   good = host [ ];
 in
@@ -79,6 +107,36 @@ assert fails "mismatched NVIDIA driver" "CachyOS's signed modules need" [
   { hardware.nvidia.package = lib.mkForce pkgs.linuxPackages.nvidiaPackages.legacy_580; }
 ];
 assert warns "unsigned out-of-tree module" "won't load in the EAC boot: v4l2loopback" [
-  { boot.extraModulePackages = [ pkgs.linuxPackages.v4l2loopback ]; }
+  v4l2loopback
 ];
+assert quiet "silenced out-of-tree module" [
+  v4l2loopback
+  { eac.silencedWarnings = [ "unsigned-modules" ]; }
+];
+assert quiet "a compliant host" [ ];
+assert lib.assertMsg (
+  !good.config.boot.loader.systemd-boot.editor
+) "nixos-eac doesn't turn systemd-boot's editor off by default";
+assert warns "systemd-boot's editor" "anyone at the boot menu can edit" [
+  { boot.loader.systemd-boot.editor = true; }
+];
+assert quiet "silenced systemd-boot editor" [
+  {
+    boot.loader.systemd-boot.editor = true;
+    eac.silencedWarnings = [ "boot-menu-editor" ];
+  }
+];
+assert warns "kernel patches" "leaves out boot.kernelPatches (example)" [ kernelPatch ];
+assert builtins.isString
+  (host [ kernelPatch ]).config.system.build.eacSystem.config.system.build.toplevel.drvPath;
+assert quiet "silenced kernel patches" [
+  kernelPatch
+  { eac.silencedWarnings = [ "kernel-patches" ]; }
+];
+assert lib.assertMsg (
+  !lib.hasInfix "--yes-change-pcr7" (autoEnroll [ ])
+) "eac.autoEnrollKeys agrees to change PCR 7 by default";
+assert lib.assertMsg (lib.hasInfix "--yes-change-pcr7" (autoEnroll [
+  { eac.autoEnrollKeys.allowPcr7Change = true; }
+])) "eac.autoEnrollKeys.allowPcr7Change doesn't reach eac-setup";
 pkgs.runCommand "nixos-eac-policy" { } "touch $out"

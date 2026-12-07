@@ -17,6 +17,22 @@ let
   lanzaboote = config.boot.lanzaboote or { };
   sbctlKeys = "${lanzaboote.pkiBundle or "/var/lib/sbctl"}/keys";
 
+  silenced = name: lib.elem name cfg.silencedWarnings;
+  # systemd-boot's editor is on unless loader.conf turns it off
+  editor = lanzaboote.settings.editor or null;
+  editorOn =
+    !(
+      editor == false
+      || lib.elem editor [
+        "0"
+        "n"
+        "no"
+        "f"
+        "false"
+        "off"
+      ]
+    );
+
   cachyos = import ./cachyos.nix { inherit lib pkgs; };
 
   eacSystem = extendModules {
@@ -47,11 +63,30 @@ let
       tail -c +5 "/sys/firmware/efi/efivars/$1-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f" 2>/dev/null | tr -d '\0' || true
     }
 
+    # The ESP's own device, also when an automount is stacked on it
+    esp_device() {
+      findmnt -no SOURCE -t vfat "$esp" || die "$esp isn't a mounted FAT file system"
+    }
+
+    stage() {
+      if ! install -D -m644 "$1" "$esp/$2.new"; then
+        rm -f "$esp/$2.new"
+        die "could not write $esp/$2"
+      fi
+    }
+
+    commit() {
+      if [ "''${2:-}" = signed ] && ! signed_by_cachyos "$esp/$1.new"; then
+        rm -f "$esp/$1.new"
+        die "$esp/$1 is not signed only by CachyOS"
+      fi
+      mv -f "$esp/$1.new" "$esp/$1"
+    }
+
     copy() {
-      install -D -m644 "$1" "$esp/$2.new"
-      mv -f "$esp/$2.new" "$esp/$2"
-      if [ -n "''${3:-}" ] && ! signed_by_cachyos "$esp/$2"; then
-        die "$esp/$2 is not signed only by CachyOS"
+      if ! cmp -s "$1" "$esp/$2"; then
+        stage "$1" "$2"
+        commit "$2" "''${3:-}"
       fi
     }
 
@@ -59,7 +94,17 @@ let
     install_entry() {
       copy ${cachyos.systemdBoot}/systemd-bootx64.efi EFI/cachyos-eac/systemd-bootx64.efi signed
       copy "$1/kernel" EFI/nixos-eac/vmlinuz signed
-      copy "$1/initrd" EFI/nixos-eac/initrd
+      # With Lanzaboote, NixOS leaves the initrd secrets for the boot loader installer to append
+      if [ -e "$1/append-initrd-secrets" ]; then
+        stage "$1/initrd" EFI/nixos-eac/initrd
+        if ! "$1/append-initrd-secrets" "$esp/EFI/nixos-eac/initrd.new"; then
+          rm -f "$esp/EFI/nixos-eac/initrd.new"
+          die "could not append the initrd secrets"
+        fi
+        commit EFI/nixos-eac/initrd
+      else
+        copy "$1/initrd" EFI/nixos-eac/initrd
+      fi
       mkdir -p "$esp/loader/entries"
       printf 'title NixOS (EAC)\nversion %s\nlinux /EFI/nixos-eac/vmlinuz\ninitrd /EFI/nixos-eac/initrd\noptions init=%s/init %s\n' \
         "$(basename "$1")" "$1" "$(<"$1/kernel-params")" >"$esp/loader/entries/$entry.new"
@@ -84,8 +129,9 @@ let
     }
 
     bootnum() {
-      local partuuid
-      partuuid=$(lsblk -no PARTUUID "$(findmnt -no SOURCE "$esp")")
+      local dev partuuid
+      dev=$(esp_device)
+      partuuid=$(lsblk -no PARTUUID "$dev")
       efibootmgr | grep -iF "$partuuid" | grep -iF "$loader" \
         | sed -nE "s/^Boot([0-9A-F]{4})[* ] $label\t.*/\1/p" | head -n1 || true
     }
@@ -94,10 +140,12 @@ let
   runtimeInputs = with pkgs; [
     config.systemd.package
     coreutils
+    cryptsetup
     diffutils
     efibootmgr
     gnugrep
     gnused
+    jq
     openssl
     sbctl
     sbsigntool
@@ -131,9 +179,26 @@ let
       ${common}
 
       yes=0
-      if [ "''${1:-}" = --yes ]; then
-        yes=1
-      fi
+      change_pcr7=0
+      for arg in "$@"; do
+        case $arg in
+          --yes) yes=1 ;;
+          --yes-change-pcr7) change_pcr7=1 ;;
+          *) die "unknown option $arg" ;;
+        esac
+      done
+
+      # LUKS volumes with a systemd-cryptenroll TPM2 keyslot sealed to PCR 7, directly or through pcrlock
+      pcr7_volumes() {
+        local dev fstype
+        lsblk -rpno PATH,FSTYPE | while read -r dev fstype; do
+          if [ "$fstype" = crypto_LUKS ] && cryptsetup luksDump --dump-json-metadata "$dev" 2>/dev/null \
+            | jq -e '[.tokens[] | select(.type == "systemd-tpm2")
+                | select(((.["tpm2-pcrs"] // []) | index(7)) != null or .tpm2_pcrlock == true)] != []' >/dev/null; then
+            echo "$dev"
+          fi
+        done
+      }
 
       sb_var() {
         [ "$(tail -c +5 "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" | od -An -tu1 | tr -d ' ')" = 1 ]
@@ -164,6 +229,18 @@ let
       if enrolled "$ca"; then
         echo "The CachyOS EAC CA is already in db."
       else
+        mapfile -t volumes < <(pcr7_volumes)
+        if [ "''${#volumes[@]}" -gt 0 ]; then
+          echo "These LUKS volumes have a TPM2 keyslot sealed to PCR 7:"
+          printf '  %s\n' "''${volumes[@]}"
+          echo "Adding the CachyOS EAC CA to db changes PCR 7, so those keyslots stop unlocking from the next"
+          echo "boot on, and they never unlock in the EAC boot, which measures a different PCR 7 than your"
+          echo "regular boot. Have a passphrase or recovery key ready, and re-enroll the keyslots with"
+          echo "systemd-cryptenroll after the next boot."
+          if [ "$change_pcr7" -eq 0 ]; then
+            die "rerun with --yes-change-pcr7 to go ahead anyway, or set eac.autoEnrollKeys.allowPcr7Change"
+          fi
+        fi
         if grep -qis micro-star /sys/class/dmi/id/board_vendor; then
           echo "MSI board: Secure Boot's Image Execution Policy has to be 'Deny Execute' for every device"
           echo "type, or the firmware starts boot files without verifying them and EAC refuses the boot."
@@ -206,13 +283,11 @@ let
         echo "Appended the CachyOS EAC CA to db. The keys from before and after are in $backup."
       fi
 
-      if ! cmp -s ${cachyos.systemdBoot}/systemd-bootx64.efi "$esp/EFI/cachyos-eac/systemd-bootx64.efi"; then
-        install -Dm644 ${cachyos.systemdBoot}/systemd-bootx64.efi "$esp/EFI/cachyos-eac/systemd-bootx64.efi"
-      fi
+      copy ${cachyos.systemdBoot}/systemd-bootx64.efi EFI/cachyos-eac/systemd-bootx64.efi signed
 
       num=$(bootnum)
       if [ -z "$num" ]; then
-        dev=$(findmnt -no SOURCE "$esp")
+        dev=$(esp_device)
         efibootmgr --quiet --create-only --disk "/dev/$(lsblk -no PKNAME "$dev")" \
           --part "$(cat "/sys/class/block/$(basename "$dev")/partition")" \
           --label "$label" --loader "$loader"
@@ -227,7 +302,7 @@ let
       # Some firmware ignores BootNext for entries that aren't in BootOrder
       order=$(efibootmgr | sed -n 's/^BootOrder: //p')
       if [[ ",$order," != *",$num,"* ]]; then
-        efibootmgr --quiet --bootorder "$order,$num"
+        efibootmgr --quiet --bootorder "''${order:+$order,}$num"
       fi
       echo "Firmware entry: Boot$num $label"
 
@@ -319,6 +394,37 @@ in
           EAC firmware boot entry, once Secure Boot is on with Lanzaboote's keys.
         '';
       };
+
+      allowPcr7Change = lib.mkEnableOption "" // {
+        description = ''
+          Whether the automatic setup may add the CachyOS EAC CA to db even when a LUKS volume has a
+          TPM2 keyslot sealed to PCR 7. Adding the CA changes PCR 7, so such keyslots stop unlocking
+          until you re-enroll them, and never unlock in the EAC boot. This passes --yes-change-pcr7 to
+          eac-setup.
+        '';
+      };
+    };
+
+    silencedWarnings = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.enum [
+          "boot-menu-editor"
+          "kernel-patches"
+          "unsigned-modules"
+        ]
+      );
+      default = [ ];
+      example = [ "kernel-patches" ];
+      description = ''
+        Warnings to silence. nixos-eac fails the build on whatever it can tell breaks EAC compliance,
+        and warns about security gaps it can see and about what the EAC system leaves out of your
+        configuration:
+
+        - boot-menu-editor: systemd-boot's editor is on, so the EAC entry's kernel command line can be
+          edited at the boot menu
+        - kernel-patches: the EAC system leaves out boot.kernelPatches
+        - unsigned-modules: out-of-tree kernel modules that can't load in the EAC boot
+      '';
     };
 
     default = lib.mkOption {
@@ -362,6 +468,25 @@ in
       }
     ];
 
+    warnings = lib.mkIf (!cfg.isEacSystem) (
+      lib.optional (editorOn && !silenced "boot-menu-editor") ''
+        nixos-eac (security): systemd-boot's editor is on, so anyone at the boot menu can edit the
+        NixOS (EAC) entry's kernel command line, for example to add init=/bin/sh. Secure Boot doesn't
+        stop that for this entry, unlike for Lanzaboote's. Turn it off with
+        boot.loader.systemd-boot.editor = false, or silence this with
+        eac.silencedWarnings = [ "boot-menu-editor" ];
+      ''
+      ++ lib.optional (config.boot.kernelPatches != [ ] && !silenced "kernel-patches") ''
+        nixos-eac: the EAC system leaves out boot.kernelPatches (${
+          lib.concatMapStringsSep ", " (p: p.name or "unnamed") config.boot.kernelPatches
+        }), since CachyOS's signed kernel can't be patched. Your regular kernel keeps them. Silence this
+        with eac.silencedWarnings = [ "kernel-patches" ];
+      ''
+    );
+
+    # Lanzaboote's entries refuse an edited command line under Secure Boot, but the EAC entry can't
+    boot.loader.systemd-boot.editor = lib.mkDefault false;
+
     environment.systemPackages = [
       eac-setup
       eac-status
@@ -398,7 +523,7 @@ in
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          ExecStart = "${lib.getExe eac-setup} --yes";
+          ExecStart = "${lib.getExe eac-setup} --yes${lib.optionalString cfg.autoEnrollKeys.allowPcr7Change " --yes-change-pcr7"}";
         };
       };
     };

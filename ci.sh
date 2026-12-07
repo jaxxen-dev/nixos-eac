@@ -8,22 +8,22 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 ref=origin/main
 workflow=.github/workflows/check.yml
 
+if git rev-parse --verify --quiet "$ref" >/dev/null \
+   && ! git diff --quiet "$ref" -- "$workflow" tests/flake.lock; then
+  echo "⚠  These changed since $ref, and they decide what this script runs as $(whoami):"
+  echo "----------------------------------------"
+  git --no-pager diff "$ref" -- "$workflow" tests/flake.lock
+  echo "----------------------------------------"
+  [ -t 0 ] || { echo "refusing to run a changed workflow or tests/flake.lock non-interactively."; exit 1; }
+  read -rp "Proceed? [y/N] " reply
+  [ "$reply" = y ] || [ "$reply" = Y ] || { echo "aborted."; exit 1; }
+fi
+
 names=()
 runs=()
 eval "$(nix run --inputs-from ./tests nixpkgs#yq -- -r \
   '.jobs[].steps[] | select(.run) | "names+=(\(.name | @sh)); runs+=(\(.run | @sh))"' \
   "$workflow")"
-
-if git rev-parse --verify --quiet "$ref" >/dev/null \
-   && ! git diff --quiet "$ref" -- "$workflow"; then
-  echo "⚠  $workflow differs from $ref — these commands will run as $(whoami):"
-  echo "----------------------------------------"
-  printf '%s\n' "${runs[@]}"
-  echo "----------------------------------------"
-  [ -t 0 ] || { echo "refusing to auto-run a modified workflow non-interactively."; exit 1; }
-  read -rp "Proceed? [y/N] " reply
-  [ "$reply" = y ] || [ "$reply" = Y ] || { echo "aborted."; exit 1; }
-fi
 
 duration() {
   if [ "$1" -ge 60 ]; then

@@ -28,6 +28,16 @@ EAC's requirements.
 `README.md` is the user documentation. A change in behavior updates it in the
 same commit.
 
+## Design
+
+nixos-eac fails the build on whatever it can tell breaks EAC compliance. Beyond
+what EAC needs, it never weakens the system: it warns about security gaps it can
+see, and hardens its own changes as far as EAC allows. For example, it
+turns systemd-boot's editor off by default, because the EAC entry can't refuse
+an edited command line the way Lanzaboote's entries do. Every warning has a name
+in `eac.silencedWarnings` that silences it, a case in the policy test, and an
+entry in the README's policy section.
+
 ## Code
 
 - CachyOS's kernel, NVIDIA modules and systemd-boot are used exactly as CachyOS
@@ -61,9 +71,12 @@ pin.
 `./ci.sh` runs every step of `.github/workflows/check.yml` and ends with a
 summary for pull requests. GitHub only runs the `check` job: the `vm` job is off
 there, so the VM tests run through `./ci.sh` on a machine with KVM. When
-`check.yml` differs from `origin/main`, `./ci.sh` lists its commands and asks
-before running them, and without a terminal it refuses; run the steps by hand
-then. Run it, or the steps a change touches, before proposing a commit.
+`check.yml` or `tests/flake.lock` differs from `origin/main`, `./ci.sh` shows
+the diff and asks before running anything, and without a terminal it refuses;
+run the steps by hand then. Run it, or the steps a change touches, before
+proposing a commit. `./ci.sh` runs as the operator, so on someone else's pull
+request, read its changes to `ci.sh` first: a changed `ci.sh` can skip that
+check.
 
 The removal VM test runs the first `bash` block under `## Removing nixos-eac` in
 `README.md`, read when the test evaluates. Keep that heading and block: a change

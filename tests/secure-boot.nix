@@ -9,6 +9,7 @@
   nixos-eac,
   default ? false,
   removal ? false,
+  pcr7 ? false,
   ...
 }:
 let
@@ -25,7 +26,7 @@ let
   ];
 in
 pkgs.testers.runNixOSTest {
-  name = "nixos-eac-secure-boot${lib.optionalString default "-default"}${lib.optionalString removal "-removal"}";
+  name = "nixos-eac-secure-boot${lib.optionalString default "-default"}${lib.optionalString removal "-removal"}${lib.optionalString pcr7 "-pcr7"}";
   globalTimeout = 10 * 60;
 
   nodes.machine =
@@ -41,10 +42,25 @@ pkgs.testers.runNixOSTest {
         keyFixture = false;
         persistentRoot = true;
       };
-      boot.lanzaboote = {
-        pkiBundle = "/var/lib/sbctl";
-        autoGenerateKeys.enable = true;
-        autoEnrollKeys.enable = true;
+      boot = {
+        lanzaboote = {
+          pkiBundle = "/var/lib/sbctl";
+          autoGenerateKeys.enable = true;
+          autoEnrollKeys.enable = true;
+        };
+        # qemu-vm turns this off for VMs that skip the bootloader, but this one boots through Lanzaboote's
+        loader.supportsInitrdSecrets = lib.mkOverride 5 true;
+        initrd = {
+          secrets."/eac-test-secret" = pkgs.writeText "eac-test-secret" "secret";
+          systemd.services.eac-test-secret = {
+            wantedBy = [ "initrd.target" ];
+            after = [ "initrd-nixos-copy-secrets.service" ];
+            before = [ "initrd.target" ];
+            unitConfig.DefaultDependencies = false;
+            serviceConfig.Type = "oneshot";
+            script = "cp /eac-test-secret /run/eac-test-secret";
+          };
+        };
       };
       eac = {
         enable = true;
@@ -63,6 +79,7 @@ pkgs.testers.runNixOSTest {
       };
       virtualisation = {
         memorySize = 2048;
+        emptyDiskImages = lib.mkIf pcr7 [ 64 ];
         tpm.enable = true;
         qemu.options = [
           "-machine kernel-irqchip=split"
@@ -70,6 +87,7 @@ pkgs.testers.runNixOSTest {
         ];
       };
       environment.systemPackages = [
+        pkgs.cryptsetup
         pkgs.efibootmgr
         pkgs.sbctl
       ];
@@ -100,15 +118,27 @@ pkgs.testers.runNixOSTest {
           machine.succeed(f'test "$(uname -r)" = {eac_kernel}')
           t.assertEqual(efivar("LoaderImageIdentifier").lower(), loader)
           machine.fail("journalctl -b -u eac-boot-check | grep -F WARNING")
+          machine.succeed("test -e /run/eac-test-secret")
           print(machine.succeed("eac-status"))
+
+      pcr7 = ${if pcr7 then "True" else "False"}
+      luks = "/dev/vdb"
 
       with subtest("Lanzaboote generates and enrolls its keys"):
           machine.wait_for_unit("generate-sb-keys.service")
           machine.wait_for_unit("prepare-sb-auto-enroll.service")
+          if pcr7:
+              machine.succeed(
+                  "printf hunter2 > /tmp/passphrase",
+                  f"cryptsetup luksFormat --batch-mode --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 {luks} /tmp/passphrase",
+                  f"PASSWORD=hunter2 systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 {luks}",
+              )
           machine.reboot()
           machine.wait_for_unit("multi-user.target")
           t.assertIn("Secure Boot: enabled (user)", machine.succeed("bootctl status"))
-
+          machine.succeed("test -e /run/eac-test-secret")
+    ''
+    + lib.optionalString (!pcr7) ''
       with subtest("eac.autoEnrollKeys adds the CachyOS EAC CA and the firmware entry"):
           machine.wait_for_unit("eac-auto-enroll.service")
           t.assertIn("Appended the CachyOS EAC CA to db", machine.succeed("journalctl -b -u eac-auto-enroll"))
@@ -118,7 +148,23 @@ pkgs.testers.runNixOSTest {
           t.assertIn("already in db", machine.succeed("journalctl -b -u eac-auto-enroll"))
     ''
     + (
-      if default then
+      if pcr7 then
+        ''
+          with subtest("eac.autoEnrollKeys refuses to change PCR 7 while a TPM2 keyslot is sealed to it"):
+              machine.wait_until_succeeds("systemctl is-failed eac-auto-enroll.service")
+              journal = machine.succeed("journalctl -b -u eac-auto-enroll")
+              t.assertIn("have a TPM2 keyslot sealed to PCR 7", journal)
+              t.assertIn("--yes-change-pcr7", journal)
+              t.assertEqual(eac_bootnum(), "")
+              t.assertIn("is not enrolled", machine.fail("eac-status"))
+
+          with subtest("--yes-change-pcr7 adds the CA anyway"):
+              out = machine.succeed("eac-setup --yes --yes-change-pcr7")
+              t.assertIn("sealed to PCR 7", out)
+              t.assertIn("Appended the CachyOS EAC CA to db", out)
+              t.assertNotEqual(eac_bootnum(), "")
+        ''
+      else if default then
         ''
           with subtest("A rebuild with eac.default makes the EAC system the default boot"):
               machine.succeed("/run/current-system/bin/switch-to-configuration boot")

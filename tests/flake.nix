@@ -39,6 +39,7 @@
         secure-boot = import ./secure-boot.nix args;
         secure-boot-default = import ./secure-boot.nix (args // { default = true; });
         secure-boot-removal = import ./secure-boot.nix (args // { removal = true; });
+        secure-boot-pcr7 = import ./secure-boot.nix (args // { pcr7 = true; });
       };
     };
 }

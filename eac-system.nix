@@ -52,6 +52,7 @@ in
   system.nixos.tags = [ "eac" ];
   boot = {
     kernelPackages = lib.mkForce cachyos.linuxPackages;
+    kernelPatches = lib.mkForce [ ];
     kernelParams = lib.mapAttrsToList (k: v: "${k}=${v}") kernelParams;
   };
   security.lsm = lib.mkForce lsm;
@@ -107,9 +108,11 @@ in
       '';
     }
   ];
-  warnings = lib.optional (unsigned != [ ]) ''
-    nixos-eac: these kernel modules aren't signed by CachyOS and won't load in the EAC boot: ${
-      lib.concatMapStringsSep ", " lib.getName unsigned
-    }
-  '';
+  warnings =
+    lib.optional (unsigned != [ ] && !lib.elem "unsigned-modules" config.eac.silencedWarnings)
+      ''
+        nixos-eac: these kernel modules aren't signed by CachyOS and won't load in the EAC boot: ${
+          lib.concatMapStringsSep ", " lib.getName unsigned
+        }. Silence this with eac.silencedWarnings = [ "unsigned-modules" ];
+      '';
 }

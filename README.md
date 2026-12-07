@@ -62,6 +62,8 @@ flowchart LR
   enroll them while the firmware is in Setup Mode, as its
   [guide](https://github.com/nix-community/lanzaboote/blob/v1.2.0/docs/getting-started/enable-secure-boot.md#enter-secure-boot-setup-mode)
   explains.
+- A passphrase or recovery key for any LUKS volume that unlocks through the TPM with PCR 7, since
+  adding the CachyOS EAC CA changes PCR 7 (see [TPM2 disk unlock](#tpm2-disk-unlock)).
 - Room on the ESP for the EAC system's kernel and initrd: about 115 MB on the tested machine,
   whose initrd carries NVIDIA's modules and firmware, and nearly twice that while a rebuild with
   `eac.default` replaces them.
@@ -137,7 +139,9 @@ flowchart LR
 | --- | --- | --- |
 | `eac.enable` | `false` | Builds the EAC system, adds the commands and enforces EAC compliance |
 | `eac.autoEnrollKeys.enable` | `false` | Adds the CachyOS EAC CA to `db` and creates the firmware entry on its own, once Secure Boot is on |
+| `eac.autoEnrollKeys.allowPcr7Change` | `false` | Lets the automatic setup add the CA even though a LUKS volume has a TPM2 keyslot sealed to PCR 7 (see [TPM2 disk unlock](#tpm2-disk-unlock)) |
 | `eac.default` | `false` | Boots the EAC system by default, instead of once through `eac-boot` |
+| `eac.silencedWarnings` | `[ ]` | Warnings to silence by name (see [EAC compliance policy](#eac-compliance-policy)) |
 
 ### Booting the EAC system by default
 
@@ -166,7 +170,7 @@ which boots the EAC system by default, and points it at the new generation:
 
 | Command | What it does |
 | --- | --- |
-| `eac-setup` | Checks Secure Boot, the TPM and the IOMMU, asks, then adds the CachyOS EAC CA to `db` with Lanzaboote's keys, saving the keys from before and after to `/var/lib/nixos-eac`. Then installs CachyOS's signed systemd-boot and the `NixOS EAC` firmware entry |
+| `eac-setup` | Checks Secure Boot, the TPM and the IOMMU, asks, then adds the CachyOS EAC CA to `db` with Lanzaboote's keys, saving the keys from before and after to `/var/lib/nixos-eac`. Then installs CachyOS's signed systemd-boot and the `NixOS EAC` firmware entry. It refuses while a LUKS volume has a TPM2 keyslot sealed to PCR 7, unless given `--yes-change-pcr7` |
 | `eac-boot` | Puts the EAC system's kernel and initrd on the ESP and reboots into it once |
 | `eac-status` | CachyOS's checker. It checks Secure Boot, the TPM, the CA in `db` and the boot files, and in the EAC boot also the running kernel, the IOMMU and which certificate verified the boot |
 
@@ -188,10 +192,20 @@ nixos-eac checks EAC compliance when your system builds. The build fails unless:
   or set to `config.boot.kernelPackages.nvidiaPackages.stable`, `production` or `latest`, which
   in the EAC system are all the driver matching CachyOS's signed modules
 
-Out-of-tree kernel modules other than NVIDIA's can't load in the EAC boot. Ones from a fixed
-package set, like `pkgs.linuxPackages.v4l2loopback`, produce a warning. Ones taken from
-`config.boot.kernelPackages` stop the EAC system from evaluating instead (see
-[Known issues](#known-issues)).
+Beyond what EAC needs, nixos-eac doesn't weaken your system. It warns, without failing the
+build, about security gaps it can see and about what the EAC system leaves out:
+
+- `boot-menu-editor`: systemd-boot's editor is on, so anyone at the boot menu can edit the
+  `NixOS (EAC)` entry's kernel command line. Lanzaboote's own entries refuse that under Secure
+  Boot, but the EAC entry can't, so nixos-eac turns the editor off by default.
+- `kernel-patches`: the EAC system leaves out `boot.kernelPatches`, since CachyOS's signed kernel
+  can't be patched. Your regular kernel keeps them.
+- `unsigned-modules`: out-of-tree kernel modules other than NVIDIA's can't load in the EAC boot.
+  Ones from a fixed package set, like `pkgs.linuxPackages.v4l2loopback`, produce this warning.
+  Ones taken from `config.boot.kernelPackages` stop the EAC system from evaluating instead (see
+  [Known issues](#known-issues)).
+
+To silence one, list its name in `eac.silencedWarnings`.
 
 ---
 
@@ -205,6 +219,7 @@ Compared with your regular system, the EAC system has:
   your regular system's
 - `lockdown=integrity`, `module.sig_enforce=1`, `iommu.passthrough=0`, `intel_iommu=on`,
   `sysctl.kernel.kexec_load_disabled=1` and `lsm=landlock,lockdown,yama,integrity,bpf`
+- no `boot.kernelPatches`, since CachyOS's signed kernel can't be patched
 - nix-ld, and the directories EAC's installer writes its service to
 - a boot through CachyOS's signed systemd-boot, either `\EFI\cachyos-eac\systemd-bootx64.efi`
   with a one-shot loader entry that `eac-boot` writes and a service removes after boot, or, with
@@ -247,8 +262,20 @@ Everything else is your configuration.
   come from the ESP, and they're measured into the TPM's PCRs (platform configuration registers)
   9 and 12, but not enforced. `eac-boot` copies them from the Nix store right before rebooting,
   so changing them while the machine is off means changing the Nix store, which only disk
-  encryption protects. With `eac.default`, they stay on the unencrypted ESP between boots.
+  encryption protects. With `eac.default`, they stay on the unencrypted ESP between boots. With
+  systemd-boot's editor on, anyone at the boot menu could change the command line too, which is
+  why nixos-eac turns the editor off by default.
 - nix-ld is on, so foreign dynamically linked binaries run.
+
+### TPM2 disk unlock
+
+Adding the CachyOS EAC CA to `db` changes PCR 7 for every boot, and the EAC boot measures a
+different PCR 7 than your regular boot. A LUKS keyslot sealed to PCR 7 stops unlocking once the CA
+is in, and never unlocks in the EAC boot. `eac-setup` refuses to add the CA while it finds such a
+keyslot, unless you pass `--yes-change-pcr7`, or set `eac.autoEnrollKeys.allowPcr7Change` for the
+automatic setup. Have a passphrase or recovery key ready, and re-enroll the keyslot with
+`systemd-cryptenroll` after the next boot. `eac-setup` only sees keyslots that
+`systemd-cryptenroll` made, sealed to PCR 7 directly or through a pcrlock policy.
 
 ### What EAC can reach
 
@@ -345,15 +372,20 @@ checks. Without the secret, the workflow fails.
 pull requests. GitHub runs the `check` job on pushes to `main` and on pull requests. The `vm` job
 is turned off there for now, so the VM tests only run through `./ci.sh`, on a machine with KVM.
 
+`./ci.sh` runs as you. Before running it on someone else's pull request, read what the pull
+request changes in `ci.sh` itself. `./ci.sh` stops to show changes to `check.yml` and
+`tests/flake.lock`, which decide what it runs, but a changed `ci.sh` can skip that.
+
 | Check | Job | What it covers |
 | --- | --- | --- |
 | lint | `check` | statix, deadnix, shellcheck and `reuse lint` |
 | flake check | `check` | Both flakes evaluate, including the VM tests, without building them |
-| policy | `check` | A compliant host evaluates. Lanzaboote without key enrollment, contradicting kernel parameters and the wrong NVIDIA modules or driver each fail with their message, and an out-of-tree module warns |
+| policy | `check` | A compliant host evaluates without warnings and with systemd-boot's editor off. Lanzaboote without key enrollment, contradicting kernel parameters and the wrong NVIDIA modules or driver each fail with their message. The editor, kernel patches and an out-of-tree module each warn, and `eac.silencedWarnings` silences them. `eac.autoEnrollKeys.allowPcr7Change` reaches `eac-setup` |
 | eac kernel vm test | `vm` | Boots a minimal EAC system in QEMU, straight from its kernel without Secure Boot, and checks the command line, lockdown, signed modules, the LSMs, kexec, the TPM, the IOMMU and the boot warning |
-| secure boot vm test | `vm` | In QEMU with Secure Boot and a TPM, Lanzaboote generates and enrolls its keys, `eac.autoEnrollKeys` adds the CachyOS EAC CA, `eac-boot` reboots through CachyOS's signed systemd-boot, and `eac-status` passes |
+| secure boot vm test | `vm` | In QEMU with Secure Boot and a TPM, Lanzaboote generates and enrolls its keys, `eac.autoEnrollKeys` adds the CachyOS EAC CA, `eac-boot` reboots through CachyOS's signed systemd-boot, the initrd secrets arrive, and `eac-status` passes |
 | eac.default vm test | `vm` | The same machine with `eac.default`: a rebuild makes the EAC system the default boot, it boots straight into it, `eac-status` passes, and a rebuild without the option restores the regular boot |
 | removal vm test | `vm` | The same machine runs the commands under [Removing nixos-eac](#removing-nixos-eac), read from this README: `db` is back as it was before `eac-setup`, the firmware entry and CachyOS's loader are gone, and with `eac.enable` off it boots through Lanzaboote with Secure Boot on |
+| pcr 7 vm test | `vm` | The same machine with a LUKS volume whose TPM2 keyslot is sealed to PCR 7: `eac.autoEnrollKeys` refuses to add the CA, and `eac-setup --yes-change-pcr7` adds it |
 
 `tests/` is its own flake, so nixos-eac itself has no inputs.
 

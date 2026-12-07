@@ -58,10 +58,15 @@ gpg --batch --quiet --list-keys "$fingerprint" >/dev/null
 
 # Downloads $1 from the mirror, checks it against CachyOS's key and prints its hash
 fetch() {
+  local status
   curl -fsSL -o "$tmp/$1" "$mirror/$1"
   curl -fsSL -o "$tmp/$1.sig" "$mirror/$1.sig"
-  if ! gpg --batch --quiet --trust-model always --verify "$tmp/$1.sig" "$tmp/$1" 2>/dev/null; then
-    echo "$1 doesn't carry a valid signature from CachyOS's key" >&2
+  # gpg exits 0 even for a revoked or expired key, so only GOODSIG, which excludes those, counts,
+  # and VALIDSIG has to end in the pinned primary key's fingerprint
+  status=$(gpg --batch --trust-model always --status-fd 1 --verify "$tmp/$1.sig" "$tmp/$1" 2>/dev/null || true)
+  if ! grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" \
+     || ! grep -qE "^\[GNUPG:\] VALIDSIG .* $fingerprint\$" <<<"$status"; then
+    echo "$1 doesn't carry a good signature from CachyOS's key" >&2
     exit 1
   fi
   nix hash path --mode flat --algo sha256 "$tmp/$1"

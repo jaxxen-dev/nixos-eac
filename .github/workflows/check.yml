@@ -45,3 +45,5 @@ jobs:
         run: nix build ./tests#checks.x86_64-linux.secure-boot-default --no-link -L
       - name: removal vm test
         run: nix build ./tests#checks.x86_64-linux.secure-boot-removal --no-link -L
+      - name: pcr 7 vm test
+        run: nix build ./tests#checks.x86_64-linux.secure-boot-pcr7 --no-link -L
