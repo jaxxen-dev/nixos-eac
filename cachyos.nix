@@ -101,14 +101,10 @@ let
         ia32Emulation = true;
         netfilterRPFilter = true;
       };
-      override =
-        f:
-        let
-          args = if lib.isFunction f then f { } else f;
-        in
-        lib.throwIf ((args.kernelPatches or [ ]) != [ ])
-          "linux-cachyos-eac is CachyOS's signed build; patching it means rebuilding it, which EAC rejects."
-          finalAttrs.finalPackage;
+      # eac-system.nix forces boot.kernelPatches to [ ]. Checking them here instead recursed through
+      # modules that pick their patches by kernel version, like SENix.
+      override = _: finalAttrs.finalPackage;
+      modules = finalAttrs.finalPackage;
     };
     meta.license = lib.licenses.gpl2Only;
   });

@@ -84,6 +84,17 @@ let
     }
   ];
   v4l2loopback.boot.extraModulePackages = [ pkgs.linuxPackages.v4l2loopback ];
+  # Picks its patch by kernel version, as SENix does
+  versionDependentPatch =
+    { config, ... }:
+    {
+      boot.kernelPatches = lib.optionals (lib.versionAtLeast config.system.build.kernel.version "6.0") [
+        {
+          name = "version-dependent";
+          patch = null;
+        }
+      ];
+    };
 
   good = host [ ];
 in
@@ -133,6 +144,11 @@ assert quiet "silenced kernel patches" [
   kernelPatch
   { eac.silencedWarnings = [ "kernel-patches" ]; }
 ];
+assert builtins.isString
+  (host [ versionDependentPatch ]).config.system.build.eacSystem.config.system.build.toplevel.drvPath;
+assert lib.assertMsg (
+  good.config.system.build.eacSystem.config.boot.kernelPackages.kernel ? modules
+) "the EAC kernel has no modules attribute, which modules like SENix read";
 assert lib.assertMsg (
   !lib.hasInfix "--yes-change-pcr7" (autoEnroll [ ])
 ) "eac.autoEnrollKeys agrees to change PCR 7 by default";
