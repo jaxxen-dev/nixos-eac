@@ -167,10 +167,10 @@ body=$(
     echo "> it before eac-boot works again: eac.autoEnrollKeys does it on the next boot, otherwise run eac-setup."
   fi
   echo
-  echo "<!-- nixos-eac: ci.sh notice -->"
   echo "> [!IMPORTANT]"
-  echo "> GitHub runs the lint, flake and policy checks, but not the VM tests yet. Run \`./ci.sh\` on a"
-  echo "> machine with KVM and paste the summary it prints at the end into this pull request."
+  echo "> Before merging, check out this branch, run \`./ci.sh\` on a machine with KVM and comment the"
+  echo "> summary it prints at the end. GitHub runs the lint, flake and policy checks, but not the VM"
+  echo "> tests yet."
 )
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then

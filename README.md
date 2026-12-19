@@ -359,10 +359,11 @@ you no longer need them.
 `eac-status` is pinned on its own, in `cachyos.nix`, and updated by hand.
 
 `.github/workflows/update.yml` runs `update.sh` every day and opens or updates a pull request on
-the `cachyos-update/auto` branch. Check that out and run `./ci.sh` before merging. The workflow
-opens the pull request with a `PAT` secret, a token with contents and pull request write access
-to this repository, because pull requests opened with GitHub's own token don't trigger the
-checks. Without the secret, the workflow fails.
+the `cachyos-update/auto` branch. Before merging, check that out, run `./ci.sh` and comment its
+summary on the pull request, as the notice there asks. The workflow opens the pull request with a
+`PAT` secret, a token with contents and pull request write access to this repository, because pull
+requests opened with GitHub's own token don't trigger the checks. Without the secret, the workflow
+fails.
 
 ---
 
