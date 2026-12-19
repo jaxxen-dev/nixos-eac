@@ -360,10 +360,9 @@ you no longer need them.
 
 `.github/workflows/update.yml` runs `update.sh` every day and opens or updates a pull request on
 the `cachyos-update/auto` branch. Before merging, check that out, run `./ci.sh` and comment its
-summary on the pull request, as the notice there asks. The workflow opens the pull request with a
-`PAT` secret, a token with contents and pull request write access to this repository, because pull
-requests opened with GitHub's own token don't trigger the checks. Without the secret, the workflow
-fails.
+summary on the pull request, as the notice there asks. The workflow uses GitHub's own token, so its
+commits are signed, and the checks on its pull requests wait until somebody approves them. It needs
+the repository setting that lets GitHub Actions create pull requests.
 
 ---
 
