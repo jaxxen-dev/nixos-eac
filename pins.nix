@@ -18,8 +18,8 @@
     persistencedSha256 = "sha256-VpnStvOPKS7teaUY3enObBuDSaS4F1p71ZyXBV8T8as=";
   };
   systemdBoot = {
-    version = "263_1-1";
-    hash = "sha256-KBh93vyXQdOQ/HLkceLXDz0mv6l9pv5kT6Kzr1iNZLE=";
+    version = "263_2-1";
+    hash = "sha256-wSeL1rIF6LgntdtvKxWmg8TvxOEhlGHlx+lkT32J/i0=";
   };
   signingKey = {
     version = "1-2";
